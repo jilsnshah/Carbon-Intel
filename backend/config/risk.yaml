@@ -1,0 +1,39 @@
+# Risk Score Hyperparameters
+# These are configurable weights for the multiplicative Risk formula:
+# Risk = (1 - S_norm) * (1 + alpha * V) * (1 + beta * P_minus)
+# where:
+#   S_norm  = normalized sentiment [0, 1], where 0 = most negative
+#   V       = media velocity (normalized), where higher = more media spike
+#   P_minus = max(0, -price_change_pct / 100), only negative price drops count
+
+risk:
+  # Alpha: how much media velocity amplifies risk
+  # Higher alpha = media spikes amplify the risk signal more
+  alpha: 0.5
+
+  # Beta: how much confirmed price drops amplify risk
+  # Higher beta = market confirmation has stronger impact
+  beta: 2.0
+
+# Confidence Score Weights (must sum to 1.0)
+# Confidence = w_volume * V_norm + w_diversity * D_norm + w_agreement * A_norm
+confidence:
+  w_volume: 0.4       # Weight for article count (volume)
+  w_diversity: 0.3    # Weight for source diversity (number of unique sources)
+  w_agreement: 0.3    # Weight for entity agreement (% of articles pointing to same ticker)
+
+# High Impact Event Thresholds
+# A High Impact Event is emitted only when BOTH thresholds are crossed
+thresholds:
+  risk_min: 0.7         # Minimum risk score to trigger an event
+  confidence_min: 0.6   # Minimum confidence to trigger an event
+
+# Sliding Window Settings
+window:
+  hours: 24             # Rolling window size in hours for sentiment aggregation
+  decay_halflife_hours: 6   # Exponential decay half-life: older articles decay faster
+
+# Embedding Settings (for macro theme ML fallback)
+embedding:
+  model: "all-MiniLM-L6-v2"   # Sentence-transformers model (fast, small, production-grade)
+  similarity_threshold: 0.45  # Cosine similarity threshold; below this => "General"

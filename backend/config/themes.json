@@ -1,0 +1,12 @@
+{
+  "Interest Rates": ["fed", "fomc", "powell", "rate hike", "rate cut", "interest rate", "basis points", "monetary policy", "federal reserve", "central bank", "tapering", "quantitative easing", "yield curve"],
+  "Inflation": ["inflation", "cpi", "ppi", "consumer price", "producer price", "deflation", "stagflation", "price growth", "purchasing power", "cost of living", "core inflation"],
+  "Energy": ["oil", "crude", "brent", "wti", "opec", "natural gas", "lng", "gasoline", "petroleum", "energy prices", "oil prices", "gas prices"],
+  "Geopolitics": ["war", "sanctions", "conflict", "iran", "china", "russia", "ukraine", "taiwan", "nato", "trade war", "tariff", "geopolitical", "diplomatic"],
+  "Carbon Markets": ["carbon credit", "carbon offset", "carbon trading", "emissions trading", "cap and trade", "carbon allowance", "voluntary carbon", "compliance carbon", "carbon price"],
+  "Climate": ["climate change", "global warming", "net zero", "carbon neutral", "decarbonization", "paris agreement", "cop28", "cop29", "greenhouse gas", "emissions reduction"],
+  "Renewable Energy": ["solar", "wind power", "renewable energy", "clean energy", "green energy", "hydropower", "battery storage", "energy transition", "electric vehicle", "ev charging"],
+  "Regulation": ["regulation", "sec", "regulatory", "compliance", "legislation", "policy", "mandate", "esg disclosure", "sebi", "brsr", "csrd", "sfdr"],
+  "Tech Sector": ["artificial intelligence", "ai chip", "semiconductor", "data center", "cloud computing", "chip shortage", "silicon valley", "tech earnings"],
+  "Banking & Finance": ["bank earnings", "credit risk", "loan", "mortgage", "bond yield", "treasury", "hedge fund", "private equity", "ipo", "market crash"]
+}

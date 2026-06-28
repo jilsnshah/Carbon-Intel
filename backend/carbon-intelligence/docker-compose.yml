@@ -145,6 +145,7 @@ services:
       - "50051:50051"
     volumes:
       - ./server/output:/app/output
+      - ../../config:/app/config
     healthcheck:
       test: ["CMD", "python", "-c", "import socket; s=socket.socket(); s.connect(('localhost', 50051)); s.close()"]
       interval: 15s
@@ -158,6 +159,8 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+    volumes:
+      - ../../config:/app/config
     environment:
       PYTHONUNBUFFERED: "1"
       # Database connection for scrapers (connect to the postgres service)

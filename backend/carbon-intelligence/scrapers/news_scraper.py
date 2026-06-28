@@ -1,437 +1,365 @@
+"""
+News Scraper - Lightweight Edge Processor
+=========================================
+Architecture: RSS/NewsAPI -> Normalize -> FlashText Dict Match -> VADER Sentiment -> Postgres
+
+The scraper deliberately stays FAST and DUMB:
+  - No embeddings (embeddings belong in Pathway, not ingestion)
+  - No heavy ML models
+  - FlashText O(N) scan for company matching
+  - VADER for deterministic polarity score [-1, 1]
+  - Classification: 'company' | 'macro' (theme tagging is Pathway's job)
+
+All enrichment (theme embedding, velocity, rolling sentiment, risk) is downstream in Pathway.
+"""
+
 import hashlib
 import time
 import random
 import os
+import json
 from pathlib import Path
 from datetime import datetime, timedelta
+
 import requests
 import dateutil.parser
-
 import feedparser
 import psycopg2
 from dotenv import load_dotenv
-from langchain_google_genai import ChatGoogleGenerativeAI
-from langchain_core.prompts import ChatPromptTemplate
-from langchain_core.output_parsers import StrOutputParser
+from vaderSentiment.vaderSentiment import SentimentIntensityAnalyzer
+from flashtext import KeywordProcessor
 
-# Load environment variables from backend/.env
+# ---------------------------------------------------------------------------
+# Environment
+# ---------------------------------------------------------------------------
 backend_env_path = Path(__file__).parent.parent.parent / '.env'
 if backend_env_path.exists():
     load_dotenv(backend_env_path)
-    print(f"✅ Loaded environment variables from {backend_env_path}")
-else:
-    print(f"⚠️ .env file not found at {backend_env_path}")
 
-# Initialize Gemini model for sentiment analysis
-def get_gemini_model():
-    """Initialize and return Gemini model"""
-    # Check if API key is available
-    api_key = os.getenv('GOOGLE_API_KEY')
-    if not api_key:
-        print("⚠️ Warning: GOOGLE_API_KEY not found in environment variables")
-        print("⚠️ Falling back to keyword-based sentiment analysis")
-        return None
-    
-    try:
-        return ChatGoogleGenerativeAI(
-            model="gemini-2.5-flash",  # Using the correct model name
-            temperature=0.5,  # Increased for more opinionated responses
-            convert_system_message_to_human=False,  # Updated to avoid deprecation warning
-            google_api_key=api_key
-        )
-    except Exception as e:
-        print(f"⚠️ Warning: Failed to initialize Gemini model: {e}")
-        print("⚠️ Falling back to keyword-based sentiment analysis")
-        return None
+# ---------------------------------------------------------------------------
+# Config paths — read from backend/config/ so both Docker and local runs work
+# ---------------------------------------------------------------------------
+CONFIG_DIR = Path(__file__).parent.parent.parent / "config"
 
-# Create sentiment analysis chain
-def create_sentiment_chain(llm):
-    """Create the sentiment analysis chain using Gemini"""
-    if llm is None:
-        return None
-    
-    system_instructions = """
-You are a sentiment analysis expert specializing in ESG and carbon market news.
-Analyze the provided news article and determine its overall sentiment impact on climate action and sustainability.
+def _load_companies() -> dict:
+    """Load company name -> ticker mapping from config/companies.json."""
+    path = CONFIG_DIR / "companies.json"
+    if not path.exists():
+        print(f"⚠️  companies.json not found at {path}. No company matching will occur.")
+        return {}
+    with open(path) as f:
+        return json.load(f)
 
-Be OPINIONATED - most news has a clear positive or negative slant. Only mark as Neutral if truly ambiguous.
+# ---------------------------------------------------------------------------
+# Initialise FlashText keyword processor
+# ---------------------------------------------------------------------------
+COMPANIES: dict = _load_companies()
 
-Classification Guidelines:
-- POSITIVE: News about climate solutions, renewable energy growth, successful carbon projects, 
-  green investments, policy support for sustainability, corporate climate commitments, 
-  technological breakthroughs in clean energy, carbon credit market expansion, price increases 
-  for carbon credits (indicating demand), new regulations supporting climate action, companies 
-  adopting green practices, funding for climate initiatives, emissions reductions, clean tech adoption
-  
-- NEGATIVE: News about climate disasters, fossil fuel expansion, greenwashing scandals, 
-  policy rollbacks, corporate failures on climate commitments, carbon market fraud, 
-  setbacks in clean energy adoption, lawsuits against companies for false claims, 
-  environmental violations, increasing emissions, climate goal failures, regulatory pushback,
-  criticism of climate policies, underperforming green investments
-  
-- NEUTRAL: ONLY use this if the article is purely procedural (meeting announcements, date changes)
-  OR genuinely balanced with equal positive and negative aspects. When in doubt between 
-  Positive/Negative, choose based on the dominant tone - avoid Neutral.
+_keyword_processor = KeywordProcessor(case_sensitive=False)
+for company_name, ticker in COMPANIES.items():
+    # Map every company name variant to its ticker symbol
+    _keyword_processor.add_keyword(company_name, ticker)
+    # Also detect bare ticker symbols like "NVDA" or "$NVDA"
+    _keyword_processor.add_keyword(ticker, ticker)
+    _keyword_processor.add_keyword(f"${ticker}", ticker)
 
-Respond with EXACTLY ONE WORD: Positive, Negative, or Neutral
-"""
-    
-    prompt = ChatPromptTemplate.from_messages([
-        ("system", system_instructions),
-        ("human", "Title: {title}\n\nSummary: {summary}")
-    ])
-    
-    return prompt | llm | StrOutputParser()
+print(f"✅ FlashText loaded {len(COMPANIES)} company entries.")
 
-# Initialize global sentiment chain
-_llm = get_gemini_model()
-_sentiment_chain = create_sentiment_chain(_llm) if _llm else None
+# ---------------------------------------------------------------------------
+# VADER Sentiment Analyser (deterministic, no API calls)
+# ---------------------------------------------------------------------------
+_vader = SentimentIntensityAnalyzer()
 
-# Sentiment keywords (fallback for when Gemini is unavailable)
-POSITIVE_KEYWORDS = [
-    "breakthrough", "success", "achievement", "growth", "launched", "record", "innovation", 
-    "milestone", "renewable", "clean energy", "sustainability", "green", "climate action",
-    "net zero", "carbon neutral", "emissions reduction", "solar", "wind power", "electric",
-    "investment", "funding", "commitment", "pledge", "transition", "accelerate", "expand",
-    "certified", "approved", "verification", "transparency", "improvement", "efficient",
-    "surge", "soar", "advance", "gain", "boost", "rise", "increase", "adoption", "deploy",
-    "unveiled", "pioneer", "leader", "win", "award", "recognition", "target", "goal",
-    "ambitious", "revolutionary", "promising", "opportunity", "potential", "benefit",
-    "decarbonization", "climate finance", "green bond", "esg", "carbon offset", "sequestration"
-]
-NEGATIVE_KEYWORDS = [
-    "lawsuit", "greenwashing", "scandal", "failed", "decline", "concern", "crisis", 
-    "violation", "fraud", "controversy", "criticism", "setback", "delay", "cancelled",
-    "fossil fuel", "coal", "pollution", "emissions rise", "climate disaster", "failure",
-    "rollback", "abandoned", "breach", "fine", "penalty", "misleading", "false claims",
-    "allegations", "accused", "investigate", "scrutiny", "questioned", "doubt", "risk",
-    "threat", "warning", "alarm", "catastrophe", "damage", "harm", "loss", "collapse",
-    "underperform", "shortfall", "miss", "fall short", "inadequate", "insufficient",
-    "deforestation", "wildfire", "drought", "flood", "extreme weather", "oil", "gas"
-]
+def compute_sentiment(title: str, summary: str) -> float:
+    """
+    Return a polarity compound score in [-1.0, 1.0].
+    Weights the title 2x the summary (title matters more for news).
+    """
+    title_score   = _vader.polarity_scores(title)["compound"]
+    summary_score = _vader.polarity_scores(summary)["compound"] if summary else 0.0
+    # Weighted average: title counts double
+    return round((2 * title_score + summary_score) / 3, 4)
 
-def analyze_sentiment_fallback(title, summary):
-    """Fallback keyword-based sentiment analysis"""
-    text = (title + " " + summary).lower()
-    
-    # Weight title more heavily than summary
-    title_text = title.lower()
-    positive_count = sum(2 if kw in title_text else (1 if kw in text else 0) for kw in POSITIVE_KEYWORDS)
-    negative_count = sum(2 if kw in title_text else (1 if kw in text else 0) for kw in NEGATIVE_KEYWORDS)
-    
-    # Be more decisive - even small differences should trigger sentiment
-    if positive_count > negative_count:
-        return "Positive"
-    elif negative_count > positive_count:
-        return "Negative"
-    elif positive_count > 0:  # Has positive keywords but equal counts
-        return "Positive"
-    elif negative_count > 0:  # Has negative keywords but equal counts
-        return "Negative"
-    else:
-        return "Neutral"
+# ---------------------------------------------------------------------------
+# Classification
+# ---------------------------------------------------------------------------
+def classify_article(title: str, summary: str) -> tuple[str, str | None]:
+    """
+    3-stage classifier (Stage 1 & 2 only; Stage 3 ML fallback runs in Pathway).
 
-def analyze_sentiment(title, summary):
-    """Random sentiment analysis to save API quota"""
-    import random
-    import time
-    sentiment = random.choice(["Positive", "Negative", "Neutral"])
-    
-    # Mimic LLM API latency (increased as requested)
-    time.sleep(random.uniform(2.0, 5.0))
-    
-    print(f"🎲 Random Sentiment: '{title[:50]}...' → {sentiment}")
-    return sentiment
+    Returns:
+        (classification, ticker)
+        classification: 'company' | 'macro'
+        ticker: e.g. 'NVDA' or None
+    """
+    text = f"{title} {summary}"
+    found_tickers = _keyword_processor.extract_keywords(text)
 
-def generate_news_body(title, summary):
-    """Generate a more detailed body from summary"""
+    if found_tickers:
+        # Most frequently mentioned ticker wins
+        ticker = max(set(found_tickers), key=found_tickers.count)
+        return "company", ticker
+
+    return "macro", None
+
+# ---------------------------------------------------------------------------
+# Helper: generate news body
+# ---------------------------------------------------------------------------
+def generate_news_body(title: str, summary: str) -> str:
     if not summary:
         return f"{title}. This article discusses recent developments in the carbon markets and sustainability sector."
-    
-    # Expand the summary into a fuller body
     body = summary
-    
-    # Add some context if body is too short
     if len(body) < 200:
-        body += " This development is part of ongoing efforts to address climate change and transition to a sustainable economy. Market observers are watching closely as these initiatives could significantly impact carbon pricing and corporate climate strategies in the coming years."
-    
+        body += (
+            " This development is part of ongoing efforts to address climate change and "
+            "transition to a sustainable economy. Market observers are watching closely as "
+            "these initiatives could significantly impact carbon pricing and corporate "
+            "climate strategies in the coming years."
+        )
     return body
 
+# ---------------------------------------------------------------------------
+# RSS Feeds
+# ---------------------------------------------------------------------------
+FEEDS = [
+    "https://news.google.com/rss/search?q=carbon+market+when:1d",
+    "https://news.google.com/rss/search?q=carbon+credits+when:1d",
+    "https://news.google.com/rss/search?q=carbon+offset+when:1d",
+    "https://news.google.com/rss/search?q=emissions+trading+when:1d",
+    "https://news.google.com/rss/search?q=ESG+investing+when:1d",
+    "https://news.google.com/rss/search?q=sustainable+finance+when:1d",
+    "https://news.google.com/rss/search?q=green+bonds+when:1d",
+    "https://news.google.com/rss/search?q=climate+finance+when:1d",
+    "https://news.google.com/rss/search?q=renewable+energy+when:1d",
+    "https://news.google.com/rss/search?q=solar+energy+when:1d",
+    "https://news.google.com/rss/search?q=wind+power+when:1d",
+    "https://news.google.com/rss/search?q=clean+energy+when:1d",
+    "https://news.google.com/rss/search?q=climate+change+when:1d",
+    "https://news.google.com/rss/search?q=net+zero+when:1d",
+    "https://news.google.com/rss/search?q=carbon+neutral+when:1d",
+    "https://news.google.com/rss/search?q=decarbonization+when:1d",
+    "https://news.google.com/rss/search?q=electric+vehicles+when:1d",
+    "https://news.google.com/rss/search?q=green+technology+when:1d",
+    "https://news.google.com/rss/search?q=battery+storage+when:1d",
+    "https://news.google.com/rss/search?q=corporate+sustainability+when:1d",
+    "https://news.google.com/rss/search?q=ESG+reporting+when:1d",
+    "https://news.google.com/rss/search?q=NVIDIA+earnings+when:1d",
+    "https://news.google.com/rss/search?q=Tesla+stock+when:1d",
+]
 
-def fetch_from_newsapi(api_key):
-    """Fetch news from NewsAPI.org for ESG and climate topics"""
-    if not api_key or api_key == 'your_newsapi_key_here':
-        print("⚠️ NewsAPI key not configured, skipping NewsAPI fetch")
-        return []
-    
-    articles = []
-    
-    # Keywords for NewsAPI query
-    keywords = [
-        'carbon market',
-        'ESG investing',
-        'climate change',
-        'renewable energy',
-        'sustainability',
-        'net zero',
-        'carbon credits'
-    ]
-    
-    base_url = "https://newsapi.org/v2/everything"
-    
-    # Get news from last 24 hours
-    from_date = (datetime.now() - timedelta(days=1)).strftime('%Y-%m-%d')
-    
-    try:
-        for keyword in keywords:
-            params = {
-                'q': keyword,
-                'apiKey': api_key,
-                'language': 'en',
-                'sortBy': 'publishedAt',
-                'from': from_date,
-                'pageSize': 20  # Get 20 articles per keyword
-            }
-            
-            response = requests.get(base_url, params=params, timeout=10)
-            
-            if response.status_code == 200:
-                data = response.json()
-                if data.get('status') == 'ok':
-                    articles.extend(data.get('articles', []))
-                    print(f"✅ NewsAPI: Fetched {len(data.get('articles', []))} articles for '{keyword}'")
-            elif response.status_code == 426:
-                print(f"⚠️ NewsAPI: Upgrade required (HTTP 426) - using free tier limits")
-                break
-            else:
-                print(f"⚠️ NewsAPI: Error {response.status_code} for '{keyword}'")
-            
-            # Rate limiting - free tier allows 100 requests per day
-            time.sleep(0.5)
-            
-    except Exception as e:
-        print(f"❌ NewsAPI error: {e}")
-    
-    return articles
-
-
-def fetch_rss_feed(url):
-    """Fetch a single RSS feed and return its parsed entries."""
+def fetch_rss_feed(url: str) -> list:
     try:
         feed = feedparser.parse(url)
         return feed.entries
     except Exception as e:
-        print(f"❌ Error fetching news from {url[:50]}: {e}")
+        print(f"❌ Error fetching {url[:60]}: {e}")
         return []
 
+def fetch_from_newsapi(api_key: str) -> list:
+    if not api_key or api_key == 'your_newsapi_key_here':
+        return []
+
+    articles = []
+    keywords = [
+        'carbon market', 'ESG investing', 'climate change',
+        'renewable energy', 'sustainability', 'net zero', 'carbon credits'
+    ]
+    from_date = (datetime.now() - timedelta(days=1)).strftime('%Y-%m-%d')
+
+    for keyword in keywords:
+        try:
+            params = {
+                'q': keyword, 'apiKey': api_key, 'language': 'en',
+                'sortBy': 'publishedAt', 'from': from_date, 'pageSize': 20
+            }
+            resp = requests.get("https://newsapi.org/v2/everything", params=params, timeout=10)
+            if resp.status_code == 200:
+                data = resp.json()
+                if data.get('status') == 'ok':
+                    articles.extend(data.get('articles', []))
+            elif resp.status_code == 426:
+                break
+        except Exception as e:
+            print(f"❌ NewsAPI error for '{keyword}': {e}")
+        time.sleep(0.5)
+
+    return articles
+
+# ---------------------------------------------------------------------------
+# Main Scraper
+# ---------------------------------------------------------------------------
 def run_news_scraper(keywords=None, companies=None, conn=None):
     """
-    Main function to scrape news. Highly optimized for speed.
+    Lightweight ingestion edge:
+    1. Fetch RSS + NewsAPI in parallel
+    2. Classify (company/macro) using FlashText dictionary
+    3. Compute VADER sentiment score [-1, 1]
+    4. Batch insert raw facts into Postgres
+
+    All derived metrics (theme, velocity, rolling sentiment, risk) are
+    computed downstream in Pathway. This function never touches embeddings.
     """
     from psycopg2.extras import execute_values
     from concurrent.futures import ThreadPoolExecutor, as_completed
-    
+
     own_conn = False
     if conn is None:
-        # Default to the Docker Compose postgres service name so
-        # scrapers inside the `scrapers` container connect to the
-        # Postgres container when running with docker-compose.
-        db_host = os.getenv('DB_HOST', 'postgres')
-        db_port = os.getenv('DB_PORT', '5432')
-        db_name = os.getenv('DB_NAME', 'carbon_intel')
-        db_user = os.getenv('DB_USER', 'carbon')
+        db_host     = os.getenv('DB_HOST', 'postgres')
+        db_port     = os.getenv('DB_PORT', '5432')
+        db_name     = os.getenv('DB_NAME', 'carbon_intel')
+        db_user     = os.getenv('DB_USER', 'carbon')
         db_password = os.getenv('DB_PASSWORD', 'carbonpw')
-        
+
         try:
             conn = psycopg2.connect(
-                dbname=db_name,
-                user=db_user,
-                password=db_password,
-                host=db_host,
-                port=db_port,
+                dbname=db_name, user=db_user, password=db_password,
+                host=db_host, port=db_port,
             )
             print(f"✅ Connected to database at {db_host}:{db_port}")
         except Exception as e:
             print(f"❌ Failed to connect to database: {e}")
-            print(f"   Tried: host={db_host}, port={db_port}, dbname={db_name}, user={db_user}")
             raise
         own_conn = True
-    
+
     cur = conn.cursor()
-    
-    # Expanded Carbon market and ESG RSS feeds
-    FEEDS = [
-        "https://news.google.com/rss/search?q=carbon+market+when:1d",
-        "https://news.google.com/rss/search?q=carbon+credits+when:1d",
-        "https://news.google.com/rss/search?q=carbon+offset+when:1d",
-        "https://news.google.com/rss/search?q=emissions+trading+when:1d",
-        "https://news.google.com/rss/search?q=ESG+investing+when:1d",
-        "https://news.google.com/rss/search?q=sustainable+finance+when:1d",
-        "https://news.google.com/rss/search?q=green+bonds+when:1d",
-        "https://news.google.com/rss/search?q=climate+finance+when:1d",
-        "https://news.google.com/rss/search?q=renewable+energy+when:1d",
-        "https://news.google.com/rss/search?q=solar+energy+when:1d",
-        "https://news.google.com/rss/search?q=wind+power+when:1d",
-        "https://news.google.com/rss/search?q=clean+energy+when:1d",
-        "https://news.google.com/rss/search?q=climate+change+when:1d",
-        "https://news.google.com/rss/search?q=net+zero+when:1d",
-        "https://news.google.com/rss/search?q=carbon+neutral+when:1d",
-        "https://news.google.com/rss/search?q=decarbonization+when:1d",
-        "https://news.google.com/rss/search?q=electric+vehicles+when:1d",
-        "https://news.google.com/rss/search?q=green+technology+when:1d",
-        "https://news.google.com/rss/search?q=battery+storage+when:1d",
-        "https://news.google.com/rss/search?q=corporate+sustainability+when:1d",
-        "https://news.google.com/rss/search?q=ESG+reporting+when:1d",
-        "https://news.google.com/rss/search?q=sustainability+goals+when:1d",
-    ]
 
-    print(f"📰 Fetching latest news from {len(FEEDS)} RSS feeds in PARALLEL...")
-    
-    all_articles = []
-    
-    # FETCH ALL RSS FEEDS IN PARALLEL
+    # ------------------------------------------------------------------
+    # STEP 1: Parallel RSS fetch
+    # ------------------------------------------------------------------
+    print(f"📰 Fetching news from {len(FEEDS)} RSS feeds in PARALLEL...")
+    all_rss_entries = []
     with ThreadPoolExecutor(max_workers=10) as executor:
-        future_to_url = {executor.submit(fetch_rss_feed, url): url for url in FEEDS}
-        for future in as_completed(future_to_url):
-            entries = future.result()
-            all_articles.extend(entries)
-            
-    print(f"✅ Fetched {len(all_articles)} raw articles across all feeds.")
+        futures = {executor.submit(fetch_rss_feed, url): url for url in FEEDS}
+        for future in as_completed(futures):
+            all_rss_entries.extend(future.result())
 
-    # FETCH FROM NEWSAPI (if available)
+    print(f"✅ Fetched {len(all_rss_entries)} raw RSS entries.")
+
+    # ------------------------------------------------------------------
+    # STEP 2: NewsAPI (optional)
+    # ------------------------------------------------------------------
     news_api_key = os.getenv('NEWS_API_KEY')
     newsapi_articles = []
     if news_api_key:
         print("🌐 Fetching from NewsAPI...")
         newsapi_articles = fetch_from_newsapi(news_api_key)
 
-    # NORMALIZE AND DEDUPLICATE ALL ARTICLES IN MEMORY
-    normalized_articles = {}
-    
+    # ------------------------------------------------------------------
+    # STEP 3: Normalize & deduplicate in memory
+    # ------------------------------------------------------------------
+    normalized: dict = {}
+
     for article in newsapi_articles:
         try:
-            guid = hashlib.md5(article['url'].encode()).hexdigest()
-            news_id = f"news_{guid[:8]}"
-            title = article.get('title', 'Untitled')
-            link = article['url']
-            
-            raw_published = article.get('publishedAt', datetime.now().isoformat())
-            try:
-                published = dateutil.parser.parse(raw_published).isoformat()
-            except Exception:
-                published = datetime.now().isoformat()
-                
-            source = article.get('source', {}).get('name', 'NewsAPI')
-            summary = article.get('description', title)[:300]
-            body = article.get('content', generate_news_body(title, summary))
-            
-            author = article.get('author', 'Staff Writer')
-            if not author or author == 'None':
-                authors = ["Sarah Chen", "David Martinez", "Elena Rodriguez", "James Thompson", 
-                          "Priya Sharma", "Michael O'Brien", "Lisa Anderson", "Ahmed Hassan"]
-                author = random.choice(authors)
-                
+            guid     = hashlib.md5(article['url'].encode()).hexdigest()
+            news_id  = f"news_{guid[:8]}"
+            title    = article.get('title', 'Untitled')
+            raw_pub  = article.get('publishedAt', datetime.now().isoformat())
+            published = dateutil.parser.parse(raw_pub).isoformat()
+            source   = article.get('source', {}).get('name', 'NewsAPI')
+            summary  = article.get('description', title)[:300]
+            body     = article.get('content', generate_news_body(title, summary))
+            author   = article.get('author') or random.choice([
+                "Sarah Chen", "David Martinez", "Elena Rodriguez", "James Thompson"
+            ])
             image_url = article.get('urlToImage', '')
-            
-            normalized_articles[news_id] = {
-                'id': news_id, 'title': title, 'summary': summary, 'body': body[:2000],
-                'author': author, 'date': published, 'source': source, 
-                'guid': guid, 'link': link, 'published': published, 'image_url': image_url
+            normalized[news_id] = {
+                'id': news_id, 'title': title, 'summary': summary,
+                'body': body[:2000], 'author': author, 'published': published,
+                'source': source, 'guid': guid, 'link': article['url'],
+                'image_url': image_url
             }
         except Exception:
             pass
 
-    for entry in all_articles:
+    for entry in all_rss_entries:
         try:
-            guid = hashlib.md5(entry.link.encode()).hexdigest()
-            news_id = f"news_{guid[:8]}"
-            
-            title = entry.title
-            link = entry.link
-            
-            raw_published = entry.get("published", time.strftime("%Y-%m-%dT%H:%M:%SZ"))
-            try:
-                published = dateutil.parser.parse(raw_published).isoformat()
-            except Exception:
-                published = time.strftime("%Y-%m-%dT%H:%M:%SZ")
-                
-            source = entry.get("source", {}).get("title", "Unknown")
-            summary = entry.get("summary", title)[:300]
-            body = generate_news_body(title, entry.get("summary", ""))
-            
-            author = entry.get("author", "Staff Writer")
-            if not author or author == "Unknown":
-                authors = ["Sarah Chen", "David Martinez", "Elena Rodriguez", "James Thompson", 
-                          "Priya Sharma", "Michael O'Brien", "Lisa Anderson", "Ahmed Hassan"]
-                author = random.choice(authors)
-
-            normalized_articles[news_id] = {
-                'id': news_id, 'title': title, 'summary': summary, 'body': body[:2000],
-                'author': author, 'date': published, 'source': source, 
-                'guid': guid, 'link': link, 'published': published, 'image_url': ''
+            guid     = hashlib.md5(entry.link.encode()).hexdigest()
+            news_id  = f"news_{guid[:8]}"
+            title    = entry.title
+            raw_pub  = entry.get("published", time.strftime("%Y-%m-%dT%H:%M:%SZ"))
+            published = dateutil.parser.parse(raw_pub).isoformat()
+            source   = entry.get("source", {}).get("title", "Unknown")
+            summary  = entry.get("summary", title)[:300]
+            body     = generate_news_body(title, entry.get("summary", ""))
+            author   = entry.get("author") or random.choice([
+                "Sarah Chen", "David Martinez", "Elena Rodriguez", "James Thompson"
+            ])
+            normalized[news_id] = {
+                'id': news_id, 'title': title, 'summary': summary,
+                'body': body[:2000], 'author': author, 'published': published,
+                'source': source, 'guid': guid, 'link': entry.link, 'image_url': ''
             }
         except Exception:
             pass
 
-    # SINGLE BATCH QUERY TO FIND EXISTING ARTICLES
-    if not normalized_articles:
-        print("⚠️ No articles found.")
+    if not normalized:
+        print("⚠️  No articles found after normalization.")
+        if own_conn:
+            conn.close()
         return
 
-    article_ids = tuple(normalized_articles.keys())
-    # Handle single element tuple formatting for Postgres
+    # ------------------------------------------------------------------
+    # STEP 4: Find already-existing articles (single batch query)
+    # ------------------------------------------------------------------
+    article_ids = tuple(normalized.keys())
     if len(article_ids) == 1:
-        query = f"SELECT id FROM news WHERE id = '{article_ids[0]}'"
+        cur.execute(f"SELECT id FROM news WHERE id = %s", (article_ids[0],))
     else:
-        query = f"SELECT id FROM news WHERE id IN {article_ids}"
-        
-    cur.execute(query)
+        cur.execute("SELECT id FROM news WHERE id = ANY(%s)", (list(article_ids),))
     existing_ids = {row[0] for row in cur.fetchall()}
-    
-    # FILTER TO ONLY NEW ARTICLES
-    new_articles_list = [art for news_id, art in normalized_articles.items() if news_id not in existing_ids]
-    
-    print(f"📊 Total fetched: {len(normalized_articles)} | Already in DB: {len(existing_ids)} | New to insert: {len(new_articles_list)}")
 
-    if new_articles_list:
-        # ADD SENTIMENT TO NEW ARTICLES CONCURRENTLY
-        records_to_insert = []
-        
-        def process_article(art):
-            sentiment = analyze_sentiment(art['title'], art['summary'])
-            
-            if not art['image_url']:
-                image_colors = {"Positive": "4CAF50", "Negative": "FF5722", "Neutral": "FF9800"}
-                color = image_colors.get(sentiment, "808080")
-                art['image_url'] = f"https://via.placeholder.com/800x450/{color}/FFFFFF?text=Carbon+News"
+    new_articles = [art for nid, art in normalized.items() if nid not in existing_ids]
+    print(f"📊 Total fetched: {len(normalized)} | In DB: {len(existing_ids)} | New: {len(new_articles)}")
 
-            return (
-                art['id'], art['title'], art['summary'], art['body'], art['author'], 
-                art['date'], art['source'], sentiment, art['image_url'], 
-                art['guid'], art['link'], art['published']
-            )
+    if not new_articles:
+        if own_conn:
+            conn.close()
+        return
 
-        print(f"🧠 Running sentiment analysis (mimicking LLM API) for {len(new_articles_list)} articles...")
-        with ThreadPoolExecutor(max_workers=10) as executor:
-            future_to_art = {executor.submit(process_article, art): art for art in new_articles_list}
-            for future in as_completed(future_to_art):
-                records_to_insert.append(future.result())
+    # ------------------------------------------------------------------
+    # STEP 5: Classify + Sentiment (fast, no ML, no network calls)
+    # ------------------------------------------------------------------
+    records_to_insert = []
+    for art in new_articles:
+        classification, ticker = classify_article(art['title'], art['summary'])
+        sentiment_score = compute_sentiment(art['title'], art['summary'])
 
-        # BULK INSERT
-        insert_query = """
-            INSERT INTO news (
-                id, title, summary, body, author, date, source, 
-                sentiment, image_url, guid, link, published
-            ) VALUES %s
-            ON CONFLICT (id) DO NOTHING;
-        """
-        try:
-            execute_values(cur, insert_query, records_to_insert, page_size=100)
-            conn.commit()
-            print(f"✅ Successfully batch-inserted {len(records_to_insert)} new articles.")
-        except Exception as e:
-            conn.rollback()
-            print(f"❌ Batch insert failed: {e}")
+        # Placeholder image
+        if not art['image_url']:
+            color_map = {True: "4CAF50", False: "FF5722"}
+            color = color_map[sentiment_score >= 0]
+            art['image_url'] = f"https://via.placeholder.com/800x450/{color}/FFFFFF?text=Market+Intelligence"
+
+        records_to_insert.append((
+            art['id'], art['title'], art['summary'], art['body'], art['author'],
+            art['published'], art['source'], art['image_url'],
+            art['guid'], art['link'], art['published'],
+            classification, ticker, sentiment_score
+        ))
+
+    # ------------------------------------------------------------------
+    # STEP 6: Bulk insert
+    # ------------------------------------------------------------------
+    insert_query = """
+        INSERT INTO news (
+            id, title, summary, body, author,
+            date, source, image_url,
+            guid, link, published,
+            classification, ticker, sentiment_score
+        ) VALUES %s
+        ON CONFLICT (id) DO NOTHING;
+    """
+    try:
+        execute_values(cur, insert_query, records_to_insert, page_size=100)
+        conn.commit()
+        print(f"✅ Inserted {len(records_to_insert)} new articles "
+              f"({sum(1 for r in records_to_insert if r[11] == 'company')} company, "
+              f"{sum(1 for r in records_to_insert if r[11] == 'macro')} macro).")
+    except Exception as e:
+        conn.rollback()
+        print(f"❌ Batch insert failed: {e}")
+        import traceback; traceback.print_exc()
 
     cur.close()
     if own_conn:
@@ -439,11 +367,8 @@ def run_news_scraper(keywords=None, companies=None, conn=None):
 
 
 if __name__ == "__main__":
-    print("🚀 Starting News Scraper...")
-    print(f"📊 Gemini Model: {'✅ Enabled' if _llm else '❌ Disabled (using fallback)'}")
-    
+    print("🚀 Starting News Scraper (Market Intelligence Edition)...")
     try:
-        # Run the scraper with empty keywords and companies (RSS feeds don't use them)
         run_news_scraper(keywords=[], companies=[])
     except Exception as e:
         print(f"❌ Fatal error: {e}")
