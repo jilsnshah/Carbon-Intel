@@ -37,7 +37,7 @@ class LiveNewsService:
             Dict with success status, count, and news articles
         """
         try:
-            news_data = self.pathway_reader.get_news(source=source, limit=limit)
+            news_data = self.pathway_reader.get_enriched_news(limit=limit)
             
             # We now sort by inserted_at to ensure newly scraped items appear first,
             # falling back to published date if inserted_at is missing.
@@ -59,9 +59,13 @@ class LiveNewsService:
                     'date': article.get('published', ''),  # Frontend expects 'date'
                     'source': article.get('source', ''),
                     'sentiment': article.get('sentiment', 'Neutral'),
-                    'time': article.get('time', 0),
+                    'sentiment_score': article.get('sentiment_score'),
+                    'classification': article.get('classification', ''),
+                    'ticker': article.get('ticker', ''),
+                    'theme': article.get('theme', ''),
                     'news_id': article.get('news_id', None),
-                    'id': article.get('news_id', None) or f"news_{article.get('time', 0)}"  # Frontend expects 'id'
+                    'id': article.get('id') or article.get('news_id') or article.get('title'),
+                    'pipeline_latency_ms': article.get('pipeline_latency_ms', None)  # Frontend expects 'id'
                 })
             
             return {

@@ -71,12 +71,14 @@ export const initWebSocket = () => {
     }
   });
 
-  // Insights updates (Pathway Advanced Stream Analytics)
-  socket.on("insights_update", (data) => {
-    if (socketCallbacks.insights) {
-      socketCallbacks.insights(data);
-    }
-  });
+  // Incremental PostgreSQL triggers
+  socket.on("company_updated", (data) => socketCallbacks.company_updated?.(data));
+  socket.on("news_added", (data) => socketCallbacks.news_added?.(data));
+  socket.on("news_removed", (data) => socketCallbacks.news_removed?.(data));
+  socket.on("trend_updated", (data) => socketCallbacks.trend_updated?.(data));
+  socket.on("project_updated", (data) => socketCallbacks.project_updated?.(data));
+  socket.on("event_updated", (data) => socketCallbacks.event_updated?.(data));
+  socket.on("event_removed", (data) => socketCallbacks.event_removed?.(data));
 
   // Frontend action listeners
   socket.on("change_theme", (data) => {
@@ -321,6 +323,26 @@ export const sendChatMessage = async (message, sessionId = null) => {
 };
 
 // ============================================================================
+// INTELLIGENCE API (Pathway Stream Outputs)
+// ============================================================================
+
+export const getHighImpactEvents = async (limit = 50) => {
+  return apiFetch(`/api/intelligence/high-impact?limit=${limit}`);
+};
+
+export const getCompanyRisk = async (limit = 50) => {
+  return apiFetch(`/api/intelligence/company-risk?limit=${limit}`);
+};
+
+export const getMacroTrends = async (limit = 30) => {
+  return apiFetch(`/api/intelligence/macro-trends?limit=${limit}`);
+};
+
+export const getEnrichedNews = async (limit = 100) => {
+  return apiFetch(`/api/news/enriched?limit=${limit}`);
+};
+
+// ============================================================================
 // EXPORT DEFAULT OBJECT
 // ============================================================================
 
@@ -360,4 +382,10 @@ export default {
 
   // AI Chat
   sendChatMessage,
+
+  // Intelligence (Pathway outputs)
+  getHighImpactEvents,
+  getCompanyRisk,
+  getMacroTrends,
+  getEnrichedNews,
 };

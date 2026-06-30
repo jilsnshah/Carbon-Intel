@@ -146,10 +146,21 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+    environment:
+      OMP_NUM_THREADS: "1"
+      MKL_NUM_THREADS: "1"
+      OPENBLAS_NUM_THREADS: "1"
+    deploy:
+      resources:
+        limits:
+          cpus: '2.0'
+          memory: 2G
     ports:
       - "50051:50051"
+      - "8000:8000"
     volumes:
       - ./backend/carbon-intelligence/server/output:/app/output
+      - ./backend/config:/config:ro
     healthcheck:
       test: ["CMD", "python", "-c", "import socket; s=socket.socket(); s.connect(('localhost', 50051)); s.close()"]
       interval: 15s
@@ -173,6 +184,16 @@ services:
       DB_NAME: "carbon_intel"
       DB_USER: "carbon"
       DB_PASSWORD: "carbonpw"
+      OMP_NUM_THREADS: "1"
+      MKL_NUM_THREADS: "1"
+      OPENBLAS_NUM_THREADS: "1"
+    deploy:
+      resources:
+        limits:
+          cpus: '1.0'
+          memory: 1G
+    volumes:
+      - ./backend/config:/config:ro
     restart: always
 
   # Flask Backend API - COMMENTED OUT (Running locally instead)

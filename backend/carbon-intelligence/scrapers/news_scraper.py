@@ -39,7 +39,13 @@ if backend_env_path.exists():
 # ---------------------------------------------------------------------------
 # Config paths — read from backend/config/ so both Docker and local runs work
 # ---------------------------------------------------------------------------
-CONFIG_DIR = Path(__file__).parent.parent.parent / "config"
+
+# Config directory: 
+#   - In Docker: mounted at /app/config (set CONFIG_DIR env var, or defaults to /app/config)
+#   - Locally: ../../../config relative to this file (backend/config/)
+_default_config = Path(__file__).parent.parent.parent / "config"
+CONFIG_DIR = Path(os.getenv("CONFIG_DIR", str(_default_config)))
+
 
 def _load_companies() -> dict:
     """Load company name -> ticker mapping from config/companies.json."""
@@ -83,7 +89,8 @@ def compute_sentiment(title: str, summary: str) -> float:
 # ---------------------------------------------------------------------------
 # Classification
 # ---------------------------------------------------------------------------
-def classify_article(title: str, summary: str) -> tuple[str, str | None]:
+from typing import Optional, Tuple
+def classify_article(title: str, summary: str) -> Tuple[str, Optional[str]]:
     """
     3-stage classifier (Stage 1 & 2 only; Stage 3 ML fallback runs in Pathway).
 
@@ -91,8 +98,18 @@ def classify_article(title: str, summary: str) -> tuple[str, str | None]:
         (classification, ticker)
         classification: 'company' | 'macro'
         ticker: e.g. 'NVDA' or None
+
+    IMPORTANT: We only scan the title and summary — NOT the source URL or link.
+    Since we scrape from news.google.com, the word 'Google' appears in every
+    article's URL/source, which would cause false GOOGL tags on every article.
     """
-    text = f"{title} {summary}"
+    import re
+    # Strip URLs from text before matching to avoid feed-source false positives
+    # e.g. news.google.com appearing in every article doesn't mean it's about Google
+    clean_title   = re.sub(r'https?://\S+', '', title).strip()
+    clean_summary = re.sub(r'https?://\S+', '', summary).strip()
+    text = f"{clean_title} {clean_summary}"
+
     found_tickers = _keyword_processor.extract_keywords(text)
 
     if found_tickers:
@@ -101,6 +118,7 @@ def classify_article(title: str, summary: str) -> tuple[str, str | None]:
         return "company", ticker
 
     return "macro", None
+
 
 # ---------------------------------------------------------------------------
 # Helper: generate news body
@@ -121,6 +139,7 @@ def generate_news_body(title: str, summary: str) -> str:
 # ---------------------------------------------------------------------------
 # RSS Feeds
 # ---------------------------------------------------------------------------
+import urllib.parse
 FEEDS = [
     "https://news.google.com/rss/search?q=carbon+market+when:1d",
     "https://news.google.com/rss/search?q=carbon+credits+when:1d",
@@ -143,9 +162,19 @@ FEEDS = [
     "https://news.google.com/rss/search?q=battery+storage+when:1d",
     "https://news.google.com/rss/search?q=corporate+sustainability+when:1d",
     "https://news.google.com/rss/search?q=ESG+reporting+when:1d",
-    "https://news.google.com/rss/search?q=NVIDIA+earnings+when:1d",
-    "https://news.google.com/rss/search?q=Tesla+stock+when:1d",
+    "https://news.google.com/rss/search?q=green+hydrogen+when:1d",
+    "https://news.google.com/rss/search?q=geothermal+energy+when:1d",
+    "https://news.google.com/rss/search?q=sustainable+aviation+fuel+when:1d",
+    "https://news.google.com/rss/search?q=carbon+capture+storage+when:1d",
 ]
+
+# Dynamically add search feeds for every company in our dictionary
+for company_name in COMPANIES.keys():
+    # Only use base company names (e.g. skip duplicates like 'Apple Inc' if 'Apple' is present)
+    # But for simplicity, we just add all keys in the dictionary.
+    encoded_name = urllib.parse.quote_plus(f'"{company_name}" (ESG OR sustainability OR stock)')
+    FEEDS.append(f"https://news.google.com/rss/search?q={encoded_name}+when:1d")
+
 
 def fetch_rss_feed(url: str) -> list:
     try:

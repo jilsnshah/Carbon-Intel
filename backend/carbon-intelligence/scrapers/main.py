@@ -137,13 +137,13 @@ if __name__ == "__main__":
     )
     threads.append(t_finance)
     
-    # 3. Verra Scraper: Temporarily Paused
-    # t_verra = threading.Thread(
-    #     target=run_continuous_scraper, 
-    #     args=("Verra", run_verra_scraper, 60, None),
-    #     daemon=True
-    # )
-    # threads.append(t_verra)
+    # 3. Verra Scraper: Resumed
+    t_verra = threading.Thread(
+        target=run_continuous_scraper, 
+        args=("Verra", run_verra_scraper, 60, None),
+        daemon=True
+    )
+    threads.append(t_verra)
     
     # Start all independent threads
     for t in threads:

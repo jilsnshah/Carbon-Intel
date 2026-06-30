@@ -52,8 +52,7 @@ class WatchlistService:
                     'esg_rating': company.get('esg_rating', 'N/A'),
                     'gii_score': company.get('gii_score', 0),
                     'volume': company.get('volume', 0),
-                    'timestamp': company.get('timestamp', 0) or company.get('time', 0),
-                    'time': company.get('time', 0),
+                    'timestamp': company.get('timestamp', 0),
                     'description': company.get('description', ''),
                     'website': company.get('website', ''),
                     'sustainability_update': company.get('sustainability_update', '')

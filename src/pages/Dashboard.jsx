@@ -1,6 +1,6 @@
 import React from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { Plus, ExternalLink, Trash2, X, Sparkles } from "lucide-react";
+import { Plus, ExternalLink, Trash2, X, Sparkles, Activity, Globe } from "lucide-react";
 import DashboardChatSidebar from "../components/DashboardChatSidebar";
 import { ThemeContext } from "../context/ThemeContext";
 import Fuse from "fuse.js";
@@ -15,14 +15,18 @@ const Dashboard = () => {
   const [news, setNews] = React.useState([]);
   const [analytics, setAnalytics] = React.useState(null);
   const [lastUpdate, setLastUpdate] = React.useState(null);
-  
+
   // Advanced Insights State
   const [marketAlerts, setMarketAlerts] = React.useState([]);
   const [sentimentIndex, setSentimentIndex] = React.useState(null);
   const [loading, setLoading] = React.useState(true);
   const [error, setError] = React.useState(null);
-  
-  // Progress tracking state
+
+  // Pathway Intelligence State
+  const [highImpactEvents, setHighImpactEvents] = React.useState([]);
+  const [companyRisk, setCompanyRisk]         = React.useState([]);
+  const [macroTrends, setMacroTrends]         = React.useState([]);
+
   const [loadingSteps, setLoadingSteps] = React.useState([]);
   const [currentLoadingStep, setCurrentLoadingStep] = React.useState(null);
 
@@ -52,7 +56,7 @@ const Dashboard = () => {
         // Step 2: Fetching news
         setCurrentLoadingStep('Loading latest news...');
         setLoadingSteps(prev => [...prev, { step: 2, message: 'Fetching news articles...', timestamp: Date.now() }]);
-        const newsPromise = api.getNews(350);
+        const newsPromise = api.getEnrichedNews(350);
         
         // Step 3: Fetching analytics
         setCurrentLoadingStep('Loading analytics...');
@@ -65,12 +69,18 @@ const Dashboard = () => {
           analyticsPromise,
         ]);
         setAllCompanies(companiesData || []);
+
+        // Fetch intelligence data (Pathway outputs) — non-blocking
+        api.getHighImpactEvents(20).then(d => setHighImpactEvents(d?.events || [])).catch(() => {});
+        api.getCompanyRisk(20).then(d => setCompanyRisk(d?.companies || [])).catch(() => {});
+        api.getMacroTrends(15).then(d => setMacroTrends(d?.themes || [])).catch(() => {});
+
         console.log("✅ Companies loaded:", companiesData?.length, "companies");
         console.log("📊 Sample company data:", companiesData?.[0]);
-        // Ensure newsData is always an array - API returns {count, data}
+        // Ensure newsData is always an array - API returns {count, data} or {count, articles}
         const newsArray = Array.isArray(newsData)
           ? newsData
-          : newsData?.data || [];
+          : newsData?.data || newsData?.articles || [];
         // Sort news by date (latest first)
         const sortedNews = newsArray.sort((a, b) => {
           const dateA = new Date(a.date || a.published || 0);
@@ -108,31 +118,45 @@ const Dashboard = () => {
       // Listen for analytics updates (broadcast every 10 seconds)
       api.onDataUpdate("analytics", (data) => {
         console.log("📊 Analytics updated via WebSocket:", data);
-        console.log("📊 Projects data:", data?.projects);
         setAnalytics(data);
         setLastUpdate(new Date().toLocaleTimeString());
       });
 
-      api.onDataUpdate("finance", (data) => {
-        console.log("💰 Finance data updated via WebSocket");
-        // WebSocket returns {success, data} structure
-        const companies = Array.isArray(data) ? data : data?.data || [];
-        console.log("📊 Sample WebSocket data:", companies?.[0]);
-        setAllCompanies(companies);
+      // Incremental state patching for PostgreSQL triggers
+      api.onDataUpdate("company_updated", (company) => {
+        setAllCompanies(prev => {
+          const idx = prev.findIndex(c => c.ticker === company.ticker);
+          if (idx >= 0) {
+            const newArr = [...prev];
+            newArr[idx] = { ...newArr[idx], ...company };
+            return newArr;
+          }
+          return [...prev, company];
+        });
+
+        // Also update watchlist if it's there
+        setWatchlist(prev => {
+          const idx = prev.findIndex(c => c.ticker === company.ticker || c.id === company.ticker);
+          if (idx >= 0) {
+            const newArr = [...prev];
+            newArr[idx] = { ...newArr[idx], ...company };
+            return newArr;
+          }
+          return prev;
+        });
       });
 
-      api.onDataUpdate("news", (data) => {
-        console.log("📰 News updated via WebSocket");
-        // API returns {count, data} structure
-        const newsArray = Array.isArray(data) ? data : data?.data || [];
-        // Sort news by date (latest first)
-        const sortedNews = newsArray.sort((a, b) => {
-          const dateA = new Date(a.date || a.published || 0);
-          const dateB = new Date(b.date || b.published || 0);
-          return dateB - dateA; // Descending order (latest first)
+      api.onDataUpdate("news_added", (article) => {
+        setNews(prev => {
+          const exists = prev.some(n => n.news_id === article.news_id);
+          if (exists) return prev;
+          const newArr = [article, ...prev];
+          return newArr.sort((a, b) => new Date(b.published || 0) - new Date(a.published || 0)).slice(0, 50);
         });
-        setNews(sortedNews);
-        console.log("✅ News updated:", sortedNews.length, "articles");
+      });
+
+      api.onDataUpdate("news_removed", (data) => {
+        setNews(prev => prev.filter(n => n.news_id !== data.id));
       });
 
       // Listen for watchlist commands (from other tabs or AI bot)
@@ -263,6 +287,49 @@ const Dashboard = () => {
         const socket = api.initWebSocket();
         socket.emit("watchlist_update", { watchlist });
       });
+
+      api.onDataUpdate("trend_updated", (trend) => {
+        setMacroTrends(prev => {
+          let newArr = [...prev];
+          const idx = newArr.findIndex(t => t.theme === trend.theme);
+          if (idx >= 0) {
+            newArr[idx] = { ...newArr[idx], ...trend };
+          } else {
+            newArr.push(trend);
+          }
+          // Re-sort to ensure top theme stays at the top
+          return newArr.sort((a, b) => (b.article_count || 0) - (a.article_count || 0));
+        });
+      });
+
+      api.onDataUpdate("event_updated", (event) => {
+        setHighImpactEvents(prev => {
+          const idx = prev.findIndex(e => e.event_id === event.event_id);
+          if (idx >= 0) {
+            const newArr = [...prev];
+            newArr[idx] = { ...newArr[idx], ...event };
+            return newArr;
+          }
+          return [...prev, event];
+        });
+      });
+
+      api.onDataUpdate("event_removed", (data) => {
+        setHighImpactEvents(prev => prev.filter(e => e.event_id !== data.id));
+      });
+
+      api.onDataUpdate("project_updated", (project) => {
+        setProjects(prev => {
+          const idx = prev.findIndex(p => p.project_id === project.project_id);
+          if (idx >= 0) {
+            const newArr = [...prev];
+            newArr[idx] = { ...newArr[idx], ...project };
+            return newArr;
+          }
+          return [...prev, project];
+        });
+      });
+
     } catch (err) {
       console.warn("WebSocket not available:", err);
     }
@@ -785,95 +852,168 @@ const Dashboard = () => {
                     </button>
                   </div>
 
-                  {/* Live Analytics Stats */}
+                  {/* Live Analytics Stats (original ESG metrics) */}
                   {analytics && (
                     <div
-                      className="grid grid-cols-3 gap-3 mb-4 animate-slideIn"
+                      className="grid grid-cols-3 gap-4 mb-4 animate-slideIn"
                       style={{ animationDelay: "0.15s" }}
                     >
-                      <div
-                        className={`p-3 rounded-lg ${
-                          theme === "dark"
-                            ? "bg-slate-800/60 border-green-500/30"
-                            : "bg-white border-gray-200"
-                        } border`}
-                      >
-                        <p
-                          className={`text-xs ${
-                            theme === "dark"
-                              ? "text-slate-400"
-                              : "text-gray-600"
-                          } mb-0.5 uppercase tracking-wider`}
-                        >
-                          Total Projects
-                        </p>
-                        <p
-                          className={`text-xl font-bold ${
-                            theme === "dark"
-                              ? "text-green-400"
-                              : "text-green-600"
-                          }`}
-                        >
-                          {analytics.projects?.total?.toLocaleString() || 0}
-                        </p>
+                      <div className={`p-4 rounded-xl border backdrop-blur-md transition-all hover:scale-[1.02] ${
+                        theme === "dark" ? "bg-slate-900/60 border-emerald-500/20 shadow-lg shadow-emerald-900/10" : "bg-white/80 border-emerald-200 shadow-sm"
+                      }`}>
+                        <p className={`text-xs mb-1 uppercase tracking-widest font-semibold ${
+                          theme === "dark" ? "text-emerald-500/70" : "text-emerald-600"
+                        }`}>Total Projects</p>
+                        <p className={`text-2xl font-bold ${
+                          theme === "dark" ? "text-emerald-400" : "text-emerald-700"
+                        }`}>{analytics.projects?.total?.toLocaleString() || 0}</p>
                       </div>
-                      <div
-                        className={`p-3 rounded-lg ${
-                          theme === "dark"
-                            ? "bg-slate-800/60 border-green-500/30"
-                            : "bg-white border-gray-200"
-                        } border`}
-                      >
-                        <p
-                          className={`text-xs ${
-                            theme === "dark"
-                              ? "text-slate-400"
-                              : "text-gray-600"
-                          } mb-0.5 uppercase tracking-wider`}
-                        >
-                          Carbon Credits
-                        </p>
-                        <p
-                          className={`text-xl font-bold ${
-                            theme === "dark"
-                              ? "text-green-400"
-                              : "text-green-600"
-                          }`}
-                        >
-                          {(
-                            (analytics.projects?.total_supply || 0) / 1000000
-                          ).toFixed(1)}
-                          M
-                        </p>
+                      <div className={`p-4 rounded-xl border backdrop-blur-md transition-all hover:scale-[1.02] ${
+                        theme === "dark" ? "bg-slate-900/60 border-teal-500/20 shadow-lg shadow-teal-900/10" : "bg-white/80 border-teal-200 shadow-sm"
+                      }`}>
+                        <p className={`text-xs mb-1 uppercase tracking-widest font-semibold ${
+                          theme === "dark" ? "text-teal-500/70" : "text-teal-600"
+                        }`}>Carbon Credits</p>
+                        <p className={`text-2xl font-bold ${
+                          theme === "dark" ? "text-teal-400" : "text-teal-700"
+                        }`}>{((analytics.projects?.total_supply || 0) / 1000000).toFixed(1)}M</p>
                       </div>
-                      <div
-                        className={`p-3 rounded-lg ${
-                          theme === "dark"
-                            ? "bg-slate-800/60 border-green-500/30"
-                            : "bg-white border-gray-200"
-                        } border`}
-                      >
-                        <p
-                          className={`text-xs ${
-                            theme === "dark"
-                              ? "text-slate-400"
-                              : "text-gray-600"
-                          } mb-0.5 uppercase tracking-wider`}
-                        >
-                          Avg Price
-                        </p>
-                        <p
-                          className={`text-xl font-bold ${
-                            theme === "dark"
-                              ? "text-green-400"
-                              : "text-green-600"
-                          }`}
-                        >
-                          ${(analytics.projects?.avg_price || 0).toFixed(2)}
-                        </p>
+                      <div className={`p-4 rounded-xl border backdrop-blur-md transition-all hover:scale-[1.02] ${
+                        theme === "dark" ? "bg-slate-900/60 border-cyan-500/20 shadow-lg shadow-cyan-900/10" : "bg-white/80 border-cyan-200 shadow-sm"
+                      }`}>
+                        <p className={`text-xs mb-1 uppercase tracking-widest font-semibold ${
+                          theme === "dark" ? "text-cyan-500/70" : "text-cyan-600"
+                        }`}>Avg Price</p>
+                        <p className={`text-2xl font-bold ${
+                          theme === "dark" ? "text-cyan-400" : "text-cyan-700"
+                        }`}>${(analytics.projects?.avg_price || 0).toFixed(2)}</p>
                       </div>
                     </div>
                   )}
+
+                  {/* ── Pathway Market Intelligence Panel ── */}
+                  <div
+                    className={`rounded-xl border mb-4 p-4 animate-slideIn backdrop-blur-md shadow-lg ${
+                      theme === "dark"
+                        ? "bg-slate-900/60 border-white/10 shadow-black/40"
+                        : "bg-white/80 border-gray-200 shadow-gray-200/50"
+                    }`}
+                    style={{ animationDelay: "0.2s" }}
+                  >
+                    <div className="flex items-center gap-2 mb-3">
+                      <Sparkles className={`w-4 h-4 ${theme === "dark" ? "text-amber-400" : "text-amber-500"}`} />
+                      <p className={`text-[10px] font-bold uppercase tracking-widest ${
+                        theme === "dark" ? "text-slate-300" : "text-gray-600"
+                      }`}>Pathway Stream Intelligence</p>
+                    </div>
+
+                    <div className="grid grid-cols-2 xl:grid-cols-4 gap-3 mb-3">
+                      {/* High-Impact Alerts */}
+                      <div className={`p-3 rounded-xl border backdrop-blur-sm transition-all hover:scale-[1.02] ${
+                        theme === "dark" ? "bg-rose-950/20 border-rose-500/20 shadow-inner shadow-rose-900/10" : "bg-rose-50/50 border-rose-200"
+                      }`}>
+                        <p className={`text-[9px] uppercase tracking-wider font-semibold mb-1 ${
+                          theme === "dark" ? "text-rose-400" : "text-rose-600"
+                        }`}>🔴 High-Impact Alerts</p>
+                        <p className={`text-2xl font-bold leading-none ${
+                          highImpactEvents.length > 0
+                            ? theme === "dark" ? "text-rose-400" : "text-rose-600"
+                            : theme === "dark" ? "text-slate-600" : "text-gray-300"
+                        }`}>{highImpactEvents.length > 0 ? highImpactEvents.length : "—"}</p>
+                        <p className={`text-[9px] mt-1 truncate ${theme === "dark" ? "text-rose-400/70" : "text-rose-600/70"}`}>
+                          {highImpactEvents.length > 0
+                            ? `${highImpactEvents[0]?.ticker || highImpactEvents[0]?.theme || "—"}`
+                            : "stream warming up"}
+                        </p>
+                      </div>
+
+                      {/* Tickers Under Risk */}
+                      <div className={`p-3 rounded-xl border backdrop-blur-sm transition-all hover:scale-[1.02] ${
+                        theme === "dark" ? "bg-amber-950/20 border-amber-500/20 shadow-inner shadow-amber-900/10" : "bg-amber-50/50 border-amber-200"
+                      }`}>
+                        <p className={`text-[9px] uppercase tracking-wider font-semibold mb-1 ${
+                          theme === "dark" ? "text-amber-400" : "text-amber-600"
+                        }`}>⚠️ Tickers at Risk</p>
+                        <p className={`text-2xl font-bold leading-none ${
+                          companyRisk.length > 0
+                            ? theme === "dark" ? "text-amber-400" : "text-amber-600"
+                            : theme === "dark" ? "text-slate-600" : "text-gray-300"
+                        }`}>{companyRisk.length > 0 ? companyRisk.length : "—"}</p>
+                        <p className={`text-[9px] mt-1 truncate ${theme === "dark" ? "text-amber-400/70" : "text-amber-600/70"}`}>
+                          {companyRisk.length > 0
+                            ? `${companyRisk[0]?.ticker || "—"} · ${((companyRisk[0]?.risk_score || 0) * 100).toFixed(0)}%`
+                            : "computing..."}
+                        </p>
+                      </div>
+
+                      {/* Top Macro Theme */}
+                      <div className={`p-3 rounded-xl border backdrop-blur-sm transition-all hover:scale-[1.02] ${
+                        theme === "dark" ? "bg-indigo-950/20 border-indigo-500/20 shadow-inner shadow-indigo-900/10" : "bg-indigo-50/50 border-indigo-200"
+                      }`}>
+                        <p className={`text-[9px] uppercase tracking-wider font-semibold mb-1 ${
+                          theme === "dark" ? "text-indigo-400" : "text-indigo-600"
+                        }`}>🌐 Top Macro Theme</p>
+                        <p className={`text-sm font-bold truncate leading-none ${
+                          macroTrends.length > 0
+                            ? theme === "dark" ? "text-indigo-300" : "text-indigo-700"
+                            : theme === "dark" ? "text-slate-600" : "text-gray-300"
+                        }`}>{macroTrends.length > 0 ? (macroTrends[0]?.theme || "—") : "—"}</p>
+                        <p className={`text-[9px] mt-1 truncate ${theme === "dark" ? "text-indigo-400/70" : "text-indigo-600/70"}`}>
+                          {macroTrends.length > 0
+                            ? `Risk: ${((macroTrends[0]?.risk_score || 0) * 100).toFixed(0)}%`
+                            : "embeddings running"}
+                        </p>
+                      </div>
+
+                      {/* Article Breakdown */}
+                      <div className={`p-3 rounded-xl border backdrop-blur-sm transition-all hover:scale-[1.02] ${
+                        theme === "dark" ? "bg-slate-800/40 border-white/5 shadow-inner shadow-black/20" : "bg-white/80 border-gray-200"
+                      }`}>
+                        <p className={`text-[9px] uppercase tracking-wider font-semibold mb-1 ${
+                          theme === "dark" ? "text-slate-400" : "text-gray-500"
+                        }`}>📰 Ingested Articles</p>
+                        <p className={`text-2xl font-bold leading-none ${
+                          theme === "dark" ? "text-emerald-400" : "text-emerald-600"
+                        }`}>{news.length > 0 ? news.length : analytics?.news?.total || "—"}</p>
+                        <p className={`text-[9px] mt-1 truncate ${theme === "dark" ? "text-slate-500" : "text-gray-400"}`}>
+                          {news.filter(n => n.classification === "company").length}co ·{" "}
+                          {news.filter(n => n.classification === "macro").length}mac
+                        </p>
+                      </div>
+                    </div>
+
+                    {/* Live event list — only when Pathway has data */}
+                    {highImpactEvents.length > 0 && (
+                      <div className={`rounded-lg border p-3 mt-2 ${
+                        theme === "dark" ? "bg-rose-950/10 border-rose-500/10" : "bg-rose-50/40 border-rose-100"
+                      }`}>
+                        <p className={`text-[9px] font-bold uppercase tracking-wider mb-2 flex items-center gap-1.5 ${
+                          theme === "dark" ? "text-rose-400" : "text-rose-500"
+                        }`}>
+                          <Activity className="w-3 h-3 animate-pulse" /> Active Stream Alerts
+                        </p>
+                        <div className="space-y-1.5 max-h-32 overflow-y-auto custom-scrollbar pr-1">
+                          {highImpactEvents.slice(0, 5).map((evt, i) => (
+                            <div key={i} className={`flex items-center justify-between gap-3 p-1.5 rounded ${theme === "dark" ? "hover:bg-white/5" : "hover:bg-black/5"}`}>
+                              <span className={`text-[10px] font-mono font-bold px-2 py-0.5 rounded border ${
+                                theme === "dark" ? "bg-rose-500/10 text-rose-300 border-rose-500/20" : "bg-rose-100 text-rose-700 border-rose-200"
+                              }`}>
+                                {evt.ticker || evt.theme || "MACRO"}
+                              </span>
+                              <div className="flex gap-3">
+                                <span className={`text-[10px] font-semibold ${theme === "dark" ? "text-amber-400" : "text-amber-600"}`}>
+                                  Risk {((evt.risk_score || 0) * 100).toFixed(0)}%
+                                </span>
+                                <span className={`text-[10px] font-semibold ${theme === "dark" ? "text-slate-400" : "text-gray-500"}`}>
+                                  Conf {((evt.confidence || 0) * 100).toFixed(0)}%
+                                </span>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
                 </div>
 
                 {/* Companies Grid - Scrollable */}
@@ -1040,6 +1180,162 @@ const Dashboard = () => {
                     </div>
                   )}
                 </div>
+
+                {/* Market Intelligence Section (Phase 2) */}
+                <div className="mt-8 animate-slideIn">
+                  <h2 className={`text-xl font-bold mb-6 flex items-center gap-2 ${theme === "dark" ? "text-white" : "text-gray-900"}`}>
+                    <Sparkles className="w-5 h-5 text-green-500" /> Market Intelligence
+                  </h2>
+                  <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
+                    {/* Company Risk */}
+                    <div className={`p-5 rounded-xl border backdrop-blur-md ${theme === "dark" ? "bg-slate-900/60 border-white/10 shadow-lg shadow-black/40" : "bg-white/80 border-gray-200 shadow-md"}`}>
+                      <h3 className={`font-semibold mb-4 flex items-center gap-2 ${theme === "dark" ? "text-teal-400" : "text-teal-700"}`}>
+                        <Activity className="w-4 h-4" /> Company Risk
+                      </h3>
+                      <div className="space-y-3 max-h-[300px] overflow-y-auto custom-scrollbar pr-2">
+                        {companyRisk && companyRisk.length > 0 ? (
+                          companyRisk.map((risk, idx) => (
+                            <div key={idx} className={`p-4 rounded-xl border backdrop-blur-sm transition-all duration-300 hover:-translate-y-1 hover:shadow-lg ${theme === "dark" ? "bg-slate-800/50 border-white/5 hover:border-teal-500/30 hover:bg-slate-800/80" : "bg-gray-50/50 border-gray-100 hover:border-teal-300 hover:bg-white"}`}>
+                              <div className="flex justify-between items-start mb-4">
+                                <div className="flex flex-col">
+                                  <span className={`font-bold text-lg leading-none ${theme === "dark" ? "text-slate-100" : "text-slate-800"}`}>{risk.ticker}</span>
+                                  <span className={`text-[10px] mt-1 font-semibold uppercase tracking-wider ${risk.change_percent < 0 ? 'text-rose-400' : 'text-emerald-400'}`}>
+                                    {risk.change_percent ? `${risk.change_percent > 0 ? '+' : ''}${risk.change_percent}%` : 'N/A'}
+                                  </span>
+                                </div>
+                                <span className={`text-xs font-bold px-2 py-1 rounded-full border ${risk.risk_score >= 0.7 ? "bg-rose-500/10 text-rose-400 border-rose-500/20" : risk.risk_score >= 0.4 ? "bg-amber-500/10 text-amber-400 border-amber-500/20" : "bg-emerald-500/10 text-emerald-400 border-emerald-500/20"}`}>
+                                  Risk: {risk.risk_score}
+                                </span>
+                              </div>
+                              <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
+                                <div className="flex flex-col">
+                                  <span className={`text-[9px] uppercase tracking-wider font-semibold mb-0.5 ${theme === "dark" ? "text-slate-500" : "text-slate-400"}`}>Conf</span>
+                                  <span className={`text-xs font-bold ${theme === "dark" ? "text-slate-300" : "text-slate-700"}`}>{risk.confidence}</span>
+                                </div>
+                                <div className="flex flex-col">
+                                  <span className={`text-[9px] uppercase tracking-wider font-semibold mb-0.5 ${theme === "dark" ? "text-slate-500" : "text-slate-400"}`}>Rolling Sent</span>
+                                  <span className={`text-xs font-bold ${theme === "dark" ? "text-slate-300" : "text-slate-700"}`}>{risk.rolling_sentiment}</span>
+                                </div>
+                                <div className="flex flex-col">
+                                  <span className={`text-[9px] uppercase tracking-wider font-semibold mb-0.5 ${theme === "dark" ? "text-slate-500" : "text-slate-400"}`}>Vol(1h/24h)</span>
+                                  <span className={`text-xs font-bold ${theme === "dark" ? "text-slate-300" : "text-slate-700"}`}>{risk.articles_last_hour} / {risk.articles_last_24h || 0}</span>
+                                </div>
+                                <div className="flex flex-col">
+                                  <span className={`text-[9px] uppercase tracking-wider font-semibold mb-0.5 ${theme === "dark" ? "text-slate-500" : "text-slate-400"}`}>Velocity</span>
+                                  <span className={`text-xs font-bold ${theme === "dark" ? "text-slate-300" : "text-slate-700"}`}>{risk.velocity}</span>
+                                </div>
+                                <div className="flex flex-col col-span-2 md:col-span-1">
+                                  <span className={`text-[9px] uppercase tracking-wider font-semibold mb-0.5 ${theme === "dark" ? "text-slate-500" : "text-slate-400"}`}>Latency</span>
+                                  <span className={`text-xs font-bold text-teal-400`}>{risk.pipeline_latency_ms ? `${risk.pipeline_latency_ms}ms` : 'N/A'}</span>
+                                </div>
+                              </div>
+                            </div>
+                          ))
+                        ) : (
+                          <div className={`text-sm p-6 text-center rounded-xl border border-dashed backdrop-blur-sm ${theme === "dark" ? "bg-slate-800/30 text-slate-500 border-white/5" : "bg-gray-50/50 text-gray-400 border-gray-200"}`}>No company risk data available</div>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Macro Trends */}
+                    <div className={`p-5 rounded-xl border backdrop-blur-md ${theme === "dark" ? "bg-slate-900/60 border-white/10 shadow-lg shadow-black/40" : "bg-white/80 border-gray-200 shadow-md"}`}>
+                      <h3 className={`font-semibold mb-4 flex items-center gap-2 ${theme === "dark" ? "text-indigo-400" : "text-indigo-700"}`}>
+                        <Globe className="w-4 h-4" /> Macro Trends
+                      </h3>
+                      <div className="space-y-3 max-h-[300px] overflow-y-auto custom-scrollbar pr-2">
+                        {macroTrends && macroTrends.length > 0 ? (
+                          macroTrends.map((trend, idx) => (
+                            <div key={idx} className={`p-4 rounded-xl border backdrop-blur-sm transition-all duration-300 hover:-translate-y-1 hover:shadow-lg ${theme === "dark" ? "bg-slate-800/50 border-white/5 hover:border-indigo-500/30 hover:bg-slate-800/80" : "bg-gray-50/50 border-gray-100 hover:border-indigo-300 hover:bg-white"}`}>
+                              <div className="flex justify-between items-start mb-4">
+                                <span className={`font-bold text-lg leading-none ${theme === "dark" ? "text-slate-100" : "text-slate-800"}`}>{trend.theme}</span>
+                                <span className={`text-xs font-bold px-2 py-1 rounded-full border ${trend.risk_score >= 0.7 ? "bg-rose-500/10 text-rose-400 border-rose-500/20" : trend.risk_score >= 0.4 ? "bg-amber-500/10 text-amber-400 border-amber-500/20" : "bg-indigo-500/10 text-indigo-400 border-indigo-500/20"}`}>
+                                  Risk: {trend.risk_score}
+                                </span>
+                              </div>
+                              <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
+                                <div className="flex flex-col">
+                                  <span className={`text-[9px] uppercase tracking-wider font-semibold mb-0.5 ${theme === "dark" ? "text-slate-500" : "text-slate-400"}`}>Rolling Sent</span>
+                                  <span className={`text-xs font-bold ${theme === "dark" ? "text-slate-300" : "text-slate-700"}`}>{trend.rolling_sentiment}</span>
+                                </div>
+                                <div className="flex flex-col">
+                                  <span className={`text-[9px] uppercase tracking-wider font-semibold mb-0.5 ${theme === "dark" ? "text-slate-500" : "text-slate-400"}`}>Conf</span>
+                                  <span className={`text-xs font-bold ${theme === "dark" ? "text-slate-300" : "text-slate-700"}`}>{trend.confidence}</span>
+                                </div>
+                                <div className="flex flex-col">
+                                  <span className={`text-[9px] uppercase tracking-wider font-semibold mb-0.5 ${theme === "dark" ? "text-slate-500" : "text-slate-400"}`}>Vol(1h/24h)</span>
+                                  <span className={`text-xs font-bold ${theme === "dark" ? "text-slate-300" : "text-slate-700"}`}>{trend.articles_last_hour} / {trend.articles_last_24h || 0}</span>
+                                </div>
+                                <div className="flex flex-col">
+                                  <span className={`text-[9px] uppercase tracking-wider font-semibold mb-0.5 ${theme === "dark" ? "text-slate-500" : "text-slate-400"}`}>Velocity</span>
+                                  <span className={`text-xs font-bold ${theme === "dark" ? "text-slate-300" : "text-slate-700"}`}>{trend.velocity}</span>
+                                </div>
+                                <div className="flex flex-col col-span-2 md:col-span-1">
+                                  <span className={`text-[9px] uppercase tracking-wider font-semibold mb-0.5 ${theme === "dark" ? "text-slate-500" : "text-slate-400"}`}>Latency</span>
+                                  <span className={`text-xs font-bold text-indigo-400`}>{trend.pipeline_latency_ms ? `${trend.pipeline_latency_ms}ms` : 'N/A'}</span>
+                                </div>
+                              </div>
+                            </div>
+                          ))
+                        ) : (
+                          <div className={`text-sm p-6 text-center rounded-xl border border-dashed backdrop-blur-sm ${theme === "dark" ? "bg-slate-800/30 text-slate-500 border-white/5" : "bg-gray-50/50 text-gray-400 border-gray-200"}`}>No macro trend data available</div>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* High Impact Events */}
+                    <div className={`xl:col-span-2 p-5 rounded-xl border backdrop-blur-md ${theme === "dark" ? "bg-rose-950/20 border-rose-500/20 shadow-lg shadow-rose-900/10" : "bg-rose-50/50 border-rose-200 shadow-md"}`}>
+                      <h3 className={`font-semibold mb-4 text-rose-500 flex items-center gap-2`}>
+                        <Activity className="w-5 h-5 animate-pulse" /> Live High Impact Events
+                      </h3>
+                      <div className="space-y-3 max-h-[300px] overflow-y-auto custom-scrollbar pr-2">
+                        {highImpactEvents && highImpactEvents.length > 0 ? (
+                          highImpactEvents.map((ev, idx) => (
+                            <div key={idx} className={`p-4 rounded-xl border border-rose-500/30 backdrop-blur-sm transition-all duration-300 hover:-translate-y-1 hover:shadow-lg ${theme === "dark" ? "bg-slate-900/60 hover:border-rose-400/50" : "bg-white/80 hover:border-rose-400"}`}>
+                              <div className="flex flex-col md:flex-row justify-between items-start md:items-center mb-4 gap-2">
+                                <div className="flex items-center gap-3">
+                                  <span className={`px-2 py-1 rounded border text-[10px] font-bold uppercase tracking-widest ${ev.ticker ? "bg-blue-500/10 text-blue-400 border-blue-500/20" : "bg-fuchsia-500/10 text-fuchsia-400 border-fuchsia-500/20"}`}>
+                                    {ev.ticker ? 'COMPANY' : 'MACRO'}
+                                  </span>
+                                  <span className="font-bold text-rose-500 text-lg">
+                                    {ev.ticker || ev.theme}
+                                  </span>
+                                </div>
+                                <span className="text-xs font-bold text-rose-400 bg-rose-500/10 px-3 py-1 rounded-full border border-rose-500/20">
+                                  Critical Risk: {ev.risk_score}
+                                </span>
+                              </div>
+                              <p className={`text-sm leading-relaxed mb-4 ${theme === "dark" ? "text-slate-300" : "text-slate-700"}`}>
+                                {ev.ticker 
+                                  ? `Detected high risk (${ev.risk_score}) with high confidence (${ev.confidence}). Rapid sentiment decline (${ev.rolling_sentiment}) in ${ev.articles_last_hour} articles.` 
+                                  : `Macro theme '${ev.theme}' showing severe stress. Confidence: ${ev.confidence}.`}
+                              </p>
+                              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                                <div className="flex flex-col">
+                                  <span className={`text-[9px] uppercase tracking-wider font-semibold mb-0.5 ${theme === "dark" ? "text-rose-500/60" : "text-rose-400"}`}>Velocity</span>
+                                  <span className={`text-xs font-bold ${theme === "dark" ? "text-rose-400" : "text-rose-600"}`}>{ev.velocity}</span>
+                                </div>
+                                <div className="flex flex-col">
+                                  <span className={`text-[9px] uppercase tracking-wider font-semibold mb-0.5 ${theme === "dark" ? "text-rose-500/60" : "text-rose-400"}`}>Sentiment</span>
+                                  <span className={`text-xs font-bold ${theme === "dark" ? "text-rose-400" : "text-rose-600"}`}>{ev.rolling_sentiment}</span>
+                                </div>
+                                <div className="flex flex-col">
+                                  <span className={`text-[9px] uppercase tracking-wider font-semibold mb-0.5 ${theme === "dark" ? "text-rose-500/60" : "text-rose-400"}`}>Vol(1h/24h)</span>
+                                  <span className={`text-xs font-bold ${theme === "dark" ? "text-rose-400" : "text-rose-600"}`}>{ev.article_count || ev.articles_last_hour || 0} / {ev.articles_last_24h || 0}</span>
+                                </div>
+                                <div className="flex flex-col">
+                                  <span className={`text-[9px] uppercase tracking-wider font-semibold mb-0.5 ${theme === "dark" ? "text-rose-500/60" : "text-rose-400"}`}>Latency</span>
+                                  <span className={`text-xs font-bold text-rose-400`}>{ev.pipeline_latency_ms ? `${ev.pipeline_latency_ms}ms` : 'N/A'}</span>
+                                </div>
+                              </div>
+                            </div>
+                          ))
+                        ) : (
+                          <div className={`text-sm p-6 text-center rounded-xl border border-dashed backdrop-blur-sm ${theme === "dark" ? "bg-slate-800/30 text-rose-500/50 border-rose-500/20" : "bg-rose-50/50 text-rose-400/70 border-rose-200"}`}>No active high impact events.</div>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                </div>
               </main>
 
               {/* Right Column - Live News */}
@@ -1088,14 +1384,29 @@ const Dashboard = () => {
                           {/* Hover shimmer effect */}
                           <div className="absolute inset-0 bg-gradient-to-r from-transparent via-green-400/5 to-transparent translate-x-[-100%] group-hover:translate-x-[100%] transition-transform duration-700"></div>
 
-                          <div className="flex items-start justify-between mb-2 relative z-10">
+                          <div className="flex flex-wrap gap-2 mb-2 relative z-10">
+                            {article.classification && (
+                              <span className={`text-[10px] px-2 py-0.5 uppercase tracking-wider rounded-md border font-semibold ${theme === "dark" ? "bg-indigo-500/20 text-indigo-300 border-indigo-500/40" : "bg-indigo-100 text-indigo-700 border-indigo-300"}`}>
+                                {article.classification}
+                              </span>
+                            )}
+                            {article.ticker && (
+                              <span className={`text-[10px] px-2 py-0.5 rounded-md border font-semibold ${theme === "dark" ? "bg-blue-500/20 text-blue-300 border-blue-500/40" : "bg-blue-100 text-blue-700 border-blue-300"}`}>
+                                {article.ticker}
+                              </span>
+                            )}
+                            {article.theme && (
+                              <span className={`text-[10px] px-2 py-0.5 rounded-md border font-semibold ${theme === "dark" ? "bg-purple-500/20 text-purple-300 border-purple-500/40" : "bg-purple-100 text-purple-700 border-purple-300"}`}>
+                                {article.theme}
+                              </span>
+                            )}
                             <span
-                              className={`text-xs px-2.5 py-1 rounded-lg border font-semibold transition-all duration-300 ${
-                                article.sentiment === "Positive"
+                              className={`text-[10px] px-2 py-0.5 rounded-md border font-semibold transition-all duration-300 ${
+                                (article.sentiment === "Positive" || article.sentiment_score > 0)
                                   ? theme === "dark"
                                     ? "bg-green-500/20 text-green-300 border-green-500/40"
                                     : "bg-green-100 text-green-700 border-green-300"
-                                  : article.sentiment === "Negative"
+                                  : (article.sentiment === "Negative" || article.sentiment_score < 0)
                                   ? theme === "dark"
                                     ? "bg-red-500/20 text-red-300 border-red-500/40"
                                     : "bg-red-100 text-red-700 border-red-300"
@@ -1104,8 +1415,16 @@ const Dashboard = () => {
                                   : "bg-gray-200 text-gray-700 border-gray-300"
                               }`}
                             >
-                              {article.sentiment || "Neutral"}
+                              {article.sentiment_score !== undefined ? `Sent: ${Number(article.sentiment_score).toFixed(2)}` : (article.sentiment || "Neutral")}
                             </span>
+                            {article.pipeline_latency_ms && (
+                              <span className={`text-[10px] px-2 py-0.5 rounded-md border font-semibold ${theme === "dark" ? "bg-emerald-500/20 text-emerald-300 border-emerald-500/40" : "bg-emerald-100 text-emerald-700 border-emerald-300"}`}>
+                                Latency: {article.pipeline_latency_ms}ms
+                              </span>
+                            )}
+                          </div>
+
+                          <div className="flex items-start justify-between mb-2 relative z-10">
                             <span
                               className={`text-xs ${
                                 theme === "dark"

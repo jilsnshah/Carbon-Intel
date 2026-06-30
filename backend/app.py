@@ -26,7 +26,7 @@ import threading
 import time
 import logging
 
-from pathway_reader import PathwayDataReader
+from database_client import DatabaseClient
 from services.live_news_service import LiveNewsService
 from services.watchlist_service import WatchlistService
 from services.projects_service import ProjectsService
@@ -73,22 +73,21 @@ socketio = SocketIO(
 # Set socketio for frontend actions (enables AI chatbot to control frontend)
 frontend_actions.set_socketio(socketio)
 
-# Initialize pathway reader
-logger.info("🚀 Initializing Pathway Data Reader...")
-pathway_output_dir = os.getenv('PATHWAY_OUTPUT_DIR', './carbon-intelligence/server/output')
-pathway_reader = PathwayDataReader(pathway_output_dir=pathway_output_dir)
+# Initialize PostgreSQL Database Client
+logger.info("🚀 Initializing PostgreSQL Database Client...")
+db_client = DatabaseClient()
 
 # Initialize modular services - each service corresponds to a frontend feature
 logger.info("📦 Initializing Modular Services...")
-live_news_service = LiveNewsService(pathway_reader)
-watchlist_service = WatchlistService(pathway_reader)
-projects_service = ProjectsService(pathway_reader)
-analytics_service = AnalyticsService(pathway_reader)
-company_service = CompanyService(pathway_reader)
-project_report_service = ProjectReportService(pathway_reader)
+live_news_service = LiveNewsService(db_client)
+watchlist_service = WatchlistService(db_client)
+projects_service = ProjectsService(db_client)
+analytics_service = AnalyticsService(db_client)
+company_service = CompanyService(db_client)
+project_report_service = ProjectReportService(db_client)
 
-# Connect pathway_reader to aibot for company name resolution
-set_pathway_reader(pathway_reader)
+# Connect db_client to aibot for company name resolution
+set_pathway_reader(db_client)
 
 # Connect services to aibot for comprehensive tool access
 set_company_service(company_service)
@@ -188,48 +187,50 @@ def serialize_for_socket(data):
 
 # Background data pusher - broadcasts on data changes
 def background_data_pusher():
-    """Monitor for data changes and broadcast immediately"""
-    last_broadcast = None
-    min_broadcast_interval = 1  # Minimum 1 second between broadcasts to avoid thrashing
+    """Listen to PostgreSQL for row-level events and broadcast immediately"""
+    import select
+    import json
+    import psycopg2
     
+    # Wait for DB to be available
     while True:
         try:
-            time.sleep(0.5)  # Check frequently for changes
+            conn = db_client.get_connection()
+            conn.set_isolation_level(psycopg2.extensions.ISOLATION_LEVEL_AUTOCOMMIT)
+            curs = conn.cursor()
+            curs.execute("LISTEN table_update;")
+            logger.info("👂 Background pusher listening on table_update")
+            break
+        except Exception as e:
+            logger.error(f"Waiting for DB... {e}")
+            time.sleep(2)
             
-            # Check if data has changed
-            if pathway_reader.has_changes():
-                now = time.time()
-                # Enforce minimum interval between broadcasts
-                if last_broadcast is None or (now - last_broadcast) >= min_broadcast_interval:
-                    analytics = analytics_service.get_dashboard_analytics()
-                    # Broadcast to all clients - send the full analytics object
-                    socketio.emit('data_update', serialize_for_socket({
-                        'analytics': analytics,
-                        'timestamp': datetime.now().isoformat()
-                    }))
+    while True:
+        try:
+            if select.select([conn], [], [], 1) == ([], [], []):
+                pass
+            else:
+                conn.poll()
+                while conn.notifies:
+                    notify = conn.notifies.pop(0)
+                    payload = json.loads(notify.payload)
                     
-                    # Also broadcast specific data updates for live feeds
-                    news_result = live_news_service.get_live_news(limit=50)
-                    socketio.emit('news_update', serialize_for_socket(news_result))
+                    event_name = payload.get('event')
+                    data = payload.get('data')
                     
-                    projects_result = projects_service.get_all_projects(limit=100)
-                    socketio.emit('projects_update', serialize_for_socket(projects_result))
-                    
-                    companies = watchlist_service.get_all_companies()
-                    socketio.emit('finance_update', serialize_for_socket({'success': True, 'data': companies}))
-                    
-                    market_alerts = pathway_reader.get_market_alerts()
-                    sentiment_index = pathway_reader.get_sentiment_index()
-                    socketio.emit('insights_update', serialize_for_socket({
-                        'alerts': market_alerts, 
-                        'sentiment_index': sentiment_index
-                    }))
-                    
-                    logger.info("🔴 LIVE UPDATE: Broadcasting data changes to all clients")
-                    last_broadcast = now
+                    if event_name and data:
+                        socketio.emit(event_name, serialize_for_socket(data))
         except Exception as e:
             logger.error(f"Error in background pusher: {e}")
-            time.sleep(1)
+            time.sleep(2)
+            try:
+                conn = db_client.get_connection()
+                conn.set_isolation_level(psycopg2.extensions.ISOLATION_LEVEL_AUTOCOMMIT)
+                curs = conn.cursor()
+                curs.execute("LISTEN table_update;")
+                logger.info("👂 Background pusher reconnected")
+            except:
+                pass
 
 pusher_thread = socketio.start_background_task(background_data_pusher)
 
@@ -390,6 +391,34 @@ def get_news_by_sentiment(sentiment):
     limit = request.args.get('limit', 20, type=int)
     result = live_news_service.get_news_by_sentiment(sentiment=sentiment, limit=limit)
     return jsonify(result)
+
+# ============================================================================
+# INTELLIGENCE ENDPOINTS
+# ============================================================================
+
+@app.route('/api/intelligence/high-impact', methods=['GET'])
+def get_high_impact_events():
+    limit = request.args.get('limit', 20, type=int)
+    events = db_client.get_high_impact_events(limit=limit)
+    return jsonify({'events': events, 'count': len(events)})
+
+@app.route('/api/intelligence/company-risk', methods=['GET'])
+def get_company_risk():
+    limit = request.args.get('limit', 50, type=int)
+    risks = db_client.get_company_risk(limit=limit)
+    return jsonify({'companies': risks, 'count': len(risks)})
+
+@app.route('/api/intelligence/macro-trends', methods=['GET'])
+def get_macro_trends():
+    limit = request.args.get('limit', 30, type=int)
+    trends = db_client.get_macro_trends(limit=limit)
+    return jsonify({'themes': trends, 'count': len(trends)})
+
+@app.route('/api/news/enriched', methods=['GET'])
+def get_enriched_news():
+    limit = request.args.get('limit', 100, type=int)
+    news = db_client.get_enriched_news(limit=limit)
+    return jsonify({'articles': news, 'count': len(news)})
 
 # ============================================================================
 # COMPANY DETAIL ENDPOINTS (Report Page)

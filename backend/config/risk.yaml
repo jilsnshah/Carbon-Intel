@@ -36,4 +36,5 @@ window:
 # Embedding Settings (for macro theme ML fallback)
 embedding:
   model: "all-MiniLM-L6-v2"   # Sentence-transformers model (fast, small, production-grade)
-  similarity_threshold: 0.45  # Cosine similarity threshold; below this => "General"
+  similarity_threshold: 0.20  # Verified against real articles: real themes score >0.25,
+                               # irrelevant content (sport, celebrity) scores <0.10

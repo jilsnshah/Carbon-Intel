@@ -1,3 +1,5 @@
+from typing import Optional
+
 """
 Pathway Market Intelligence Pipeline
 =====================================
@@ -70,7 +72,7 @@ DECAY_LAMBDA = math.log(2) / DECAY_HALFLIFE   # λ = ln(2) / t_half
 # ---------------------------------------------------------------------------
 # Theme Embeddings — Generated ONCE at pipeline startup using verbose descriptions
 # ---------------------------------------------------------------------------
-_theme_embeddings: dict | None = None
+_theme_embeddings: Optional[dict] = None
 
 def _get_theme_embeddings() -> dict:
     """
@@ -104,7 +106,7 @@ def _get_theme_embeddings() -> dict:
 # ---------------------------------------------------------------------------
 # Theme Dictionary Classification (fast, O(keywords) per article)
 # ---------------------------------------------------------------------------
-def _classify_theme_dictionary(text: str) -> str | None:
+def _classify_theme_dictionary(text: str) -> Optional[str]:
     """
     Stage 2 of the 3-stage macro classifier.
     Returns theme name if any keyword matches, else None.
@@ -195,14 +197,14 @@ def compute_confidence(
     return round(W_VOLUME * v_norm + W_DIVERSITY * d_norm + W_AGREEMENT * a_norm, 4)
 
 @pw.udf
-def classify_macro_theme(title: str, summary: str) -> str:
+def classify_macro_theme(title: str) -> str:
     """
     3-stage macro theme classifier running inside the Pathway stream:
     Stage 1: Dictionary keyword match (fast, deterministic)
     Stage 2: ML embedding fallback (only when dictionary fails)
     Stage 3: Default to 'General'
     """
-    text = f"{title} {summary}"
+    text = title
 
     # Stage 1: Dictionary
     theme = _classify_theme_dictionary(text)
@@ -214,13 +216,14 @@ def classify_macro_theme(title: str, summary: str) -> str:
     return theme
 
 @pw.udf
-def compute_latency_ms(inserted_at_str: str) -> float:
+def compute_latency_ms(inserted_at_val: int) -> float:
     """
     Compute end-to-end pipeline latency in milliseconds.
     inserted_at is the Postgres timestamp when the scraper wrote the row.
     """
     try:
-        inserted_at = datetime.fromisoformat(inserted_at_str.replace("Z", "+00:00"))
+        # If it's microseconds since epoch
+        inserted_at = datetime.fromtimestamp(inserted_at_val / 1000000.0)
         now = datetime.now(inserted_at.tzinfo)
         delta_ms = (now - inserted_at).total_seconds() * 1000
         return round(max(0.0, delta_ms), 1)
@@ -232,18 +235,23 @@ def generate_event_id(ticker: str, theme: str, ts: str) -> str:
     key = f"{ticker or theme or 'unknown'}:{ts}"
     return hashlib.md5(key.encode()).hexdigest()[:16]
 
+@pw.udf
+def get_current_timestamp_ms(dummy: int) -> int:
+    import time
+    return int(time.time() * 1000)
+
 # ---------------------------------------------------------------------------
 # Kafka Config
 # ---------------------------------------------------------------------------
 KAFKA_SERVERS = "kafka:9092"
 KAFKA_SETTINGS = {
     "bootstrap.servers": KAFKA_SERVERS,
-    "group.id": "carbon_market_intelligence_v1",
+    "group.id": "carbon_market_intelligence_v2",
     "auto.offset.reset": "earliest",
 }
 
 class DebeziumMessageSchema(pw.Schema):
-    payload: pw.Json
+    payload: dict
 
 # ---------------------------------------------------------------------------
 # Pipeline
@@ -306,7 +314,7 @@ def build_pipeline():
                              pw.this.payload["after"]["ticker"].as_str(), ""
                          ),
         sentiment_score = pw.this.payload["after"]["sentiment_score"].as_float(),
-        inserted_at    = pw.this.payload["after"]["inserted_at"].as_str(),
+        inserted_at    = pw.this.payload["after"]["inserted_at"].as_int(),
     )
 
     verra = verra_raw.filter(pw.this.payload["after"].is_not_none()).select(
@@ -335,13 +343,55 @@ def build_pipeline():
         pipeline_latency_ms = compute_latency_ms(pw.this.inserted_at),
     )
 
-    # 4b. Per-Ticker Rolling Aggregates (groupby ticker)
-    company_stats = company_enriched.groupby(pw.this.ticker).reduce(
-        ticker          = pw.this.ticker,
-        article_count   = pw.reducers.count(),
-        source_count    = pw.reducers.count(),        # approximation; true dedup needs Set reducer
-        avg_sentiment   = pw.reducers.avg(pw.this.sentiment_score),
+    # 4b. Per-Ticker Rolling Aggregates (1-Hour and 24-Hour Sliding Windows)
+    # 1 Hour Window: For sentiment and N1 (articles last hour)
+    w_1h_company = company_enriched.windowby(
+        pw.this.inserted_at,
+        window=pw.temporal.sliding(duration=3600_000_000, hop=60_000_000), # microseconds
+        instance=pw.this.ticker
+    ).reduce(
+        ticker = pw.this._pw_instance,
+        t_end = pw.this._pw_window_end,
+        N1 = pw.reducers.count(),
+        rolling_sentiment = pw.reducers.avg(pw.coalesce(pw.this.sentiment_score, 0.0)),
         headline_sample = pw.reducers.latest(pw.this.title),
+    )
+    # Collapse to latest active window per ticker
+    latest_1h_company = w_1h_company.groupby(pw.this.ticker).reduce(
+        ticker = pw.this.ticker,
+        N1 = pw.reducers.argmax(pw.this.t_end, pw.this.N1),
+        rolling_sentiment = pw.reducers.argmax(pw.this.t_end, pw.this.rolling_sentiment),
+        headline_sample = pw.reducers.argmax(pw.this.t_end, pw.this.headline_sample),
+    )
+
+    # 24 Hour Window: For N24 and unique source_count
+    w_24h_company = company_enriched.windowby(
+        pw.this.inserted_at,
+        window=pw.temporal.sliding(duration=86400_000_000, hop=60_000_000), # 1 minute hop
+        instance=pw.this.ticker
+    ).reduce(
+        ticker = pw.this._pw_instance,
+        t_end = pw.this._pw_window_end,
+        N24 = pw.reducers.count(),
+        source_count = pw.reducers.count_distinct(pw.this.source),
+    )
+    latest_24h_company = w_24h_company.groupby(pw.this.ticker).reduce(
+        ticker = pw.this.ticker,
+        N24 = pw.reducers.argmax(pw.this.t_end, pw.this.N24),
+        source_count = pw.reducers.argmax(pw.this.t_end, pw.this.source_count),
+    )
+
+    # Combine the 1h and 24h stats
+    company_stats = latest_24h_company.join_left(
+        latest_1h_company,
+        pw.left.ticker == pw.right.ticker
+    ).select(
+        ticker = pw.left.ticker,
+        N24 = pw.left.N24,
+        source_count = pw.left.source_count,
+        N1 = pw.coalesce(pw.right.N1, 0),
+        rolling_sentiment = pw.coalesce(pw.right.rolling_sentiment, 0.0),
+        headline_sample = pw.coalesce(pw.right.headline_sample, ""),
     )
 
     # 4c. Join with live stock price for market confirmation
@@ -350,28 +400,26 @@ def build_pipeline():
         pw.left.ticker == pw.right.ticker,
     ).select(
         ticker          = pw.left.ticker,
-        article_count   = pw.left.article_count,
+        article_count   = pw.left.N24,  # Used by High Impact layer as 24h count
         source_count    = pw.left.source_count,
-        rolling_sentiment = pw.coalesce(pw.left.avg_sentiment, 0.0),
+        rolling_sentiment = pw.left.rolling_sentiment,
         change_percent  = pw.coalesce(pw.right.change_percent, 0.0),
         stock_price     = pw.coalesce(pw.right.stock_price, 0.0),
         company_name    = pw.coalesce(pw.right.company_name, ""),
         headline_sample = pw.left.headline_sample,
+        N1              = pw.left.N1,
+        N24             = pw.left.N24,
     )
 
-    # 4d. Media Velocity (normalized article count surge proxy)
-    # In a full production system this would use pw.temporal.sliding_window.
-    # Here we use a deterministic formula: velocity = article_count / expected_baseline
-    # where baseline = 2 articles/window (configurable)
+    # 4d. Media Velocity
     @pw.udf
-    def compute_velocity(article_count: int) -> float:
-        baseline = 2.0
-        raw_velocity = article_count / baseline
-        return round(min(3.0, raw_velocity) / 3.0, 4)   # normalize to [0, 1]
+    def compute_velocity(n1: int, n24: int) -> float:
+        # Represents instantaneous media activity relative to the recent daily baseline
+        return round(min(1.0, (24.0 * n1) / max(n24, 1)), 4)
 
     company_risk = company_with_price.select(
         *pw.this,
-        velocity = compute_velocity(pw.this.article_count),
+        velocity = compute_velocity(pw.this.N1, pw.this.N24),
     ).select(
         *pw.this,
         risk_score = compute_risk(
@@ -380,9 +428,9 @@ def build_pipeline():
             pw.this.change_percent,
         ),
         confidence = compute_confidence(
-            pw.this.article_count,
-            pw.this.source_count,
-            pw.cast(float, 1.0),   # agreement = 1.0 for company stream (ticker is known)
+            pw.this.article_count, # 24 hour article count
+            pw.this.source_count,  # 24 hour unique source count
+            pw.cast(float, 1.0),   # agreement = 1.0 for company stream
         ),
     )
 
@@ -393,26 +441,64 @@ def build_pipeline():
     # 5a. Theme classification (dict first, embedding fallback in UDF)
     macro_enriched = macro_news.select(
         *pw.this,
-        theme               = classify_macro_theme(pw.this.title, pw.this.summary),
+        theme               = classify_macro_theme(pw.this.title),
         pipeline_latency_ms = compute_latency_ms(pw.this.inserted_at),
     )
 
-    # 5b. Per-Theme Rolling Aggregates
-    macro_stats = macro_enriched.groupby(pw.this.theme).reduce(
-        theme           = pw.this.theme,
-        article_count   = pw.reducers.count(),
-        source_count    = pw.reducers.count(),
-        avg_sentiment   = pw.reducers.avg(pw.this.sentiment_score),
+    # 5b. Per-Theme Rolling Aggregates (1-Hour and 24-Hour Sliding Windows)
+    w_1h_macro = macro_enriched.windowby(
+        pw.this.inserted_at,
+        window=pw.temporal.sliding(duration=3600_000_000, hop=60_000_000), # microseconds
+        instance=pw.this.theme
+    ).reduce(
+        theme = pw.this._pw_instance,
+        t_end = pw.this._pw_window_end,
+        N1 = pw.reducers.count(),
+        rolling_sentiment = pw.reducers.avg(pw.coalesce(pw.this.sentiment_score, 0.0)),
         headline_sample = pw.reducers.latest(pw.this.title),
+    )
+    latest_1h_macro = w_1h_macro.groupby(pw.this.theme).reduce(
+        theme = pw.this.theme,
+        N1 = pw.reducers.argmax(pw.this.t_end, pw.this.N1),
+        rolling_sentiment = pw.reducers.argmax(pw.this.t_end, pw.this.rolling_sentiment),
+        headline_sample = pw.reducers.argmax(pw.this.t_end, pw.this.headline_sample),
+    )
+
+    w_24h_macro = macro_enriched.windowby(
+        pw.this.inserted_at,
+        window=pw.temporal.sliding(duration=86400_000_000, hop=60_000_000), # 1 minute hop
+        instance=pw.this.theme
+    ).reduce(
+        theme = pw.this._pw_instance,
+        t_end = pw.this._pw_window_end,
+        N24 = pw.reducers.count(),
+        source_count = pw.reducers.count_distinct(pw.this.source),
+    )
+    latest_24h_macro = w_24h_macro.groupby(pw.this.theme).reduce(
+        theme = pw.this.theme,
+        N24 = pw.reducers.argmax(pw.this.t_end, pw.this.N24),
+        source_count = pw.reducers.argmax(pw.this.t_end, pw.this.source_count),
+    )
+
+    macro_stats = latest_24h_macro.join_left(
+        latest_1h_macro,
+        pw.left.theme == pw.right.theme
+    ).select(
+        theme = pw.left.theme,
+        article_count = pw.left.N24,
+        source_count = pw.left.source_count,
+        rolling_sentiment = pw.coalesce(pw.right.rolling_sentiment, 0.0),
+        headline_sample = pw.coalesce(pw.right.headline_sample, ""),
+        N1 = pw.coalesce(pw.right.N1, 0),
+        N24 = pw.left.N24,
     )
 
     macro_risk = macro_stats.select(
         *pw.this,
-        velocity    = compute_velocity(pw.this.article_count),
-        rolling_sentiment = pw.this.avg_sentiment,
+        velocity = compute_velocity(pw.this.N1, pw.this.N24),
     ).select(
         *pw.this,
-        confidence  = compute_confidence(
+        confidence = compute_confidence(
             pw.this.article_count,
             pw.this.source_count,
             pw.cast(float, 0.8),   # macro articles naturally have lower entity agreement
@@ -444,7 +530,7 @@ def build_pipeline():
         pw.this.confidence >= CONF_THRESHOLD
     ).filter(
         # Macro surge: high article velocity or strongly negative sentiment
-        (pw.this.velocity > 0.5) | (pw.this.avg_sentiment < -0.3)
+        (pw.this.velocity > 0.5) | (pw.this.rolling_sentiment < -0.3)
     ).select(
         event_type        = pw.cast(str, "MACRO_SURGE"),
         ticker            = pw.cast(str, ""),
@@ -452,7 +538,7 @@ def build_pipeline():
         classification    = pw.cast(str, "macro"),
         risk_score        = pw.cast(float, 0.0),   # no price confirmation for macro
         confidence        = pw.this.confidence,
-        rolling_sentiment = pw.this.avg_sentiment,
+        rolling_sentiment = pw.this.rolling_sentiment,
         velocity          = pw.this.velocity,
         article_count     = pw.this.article_count,
         source_count      = pw.this.source_count,
@@ -464,24 +550,119 @@ def build_pipeline():
     # 7. OUTPUTS
     # ------------------------------------------------------------------
 
-    # Standard pass-through streams (news and finance for existing RAG + UI)
-    pw.io.jsonlines.write(news,    "./output/news.jsonl")
-    pw.io.jsonlines.write(finance, "./output/finance.jsonl")
-    pw.io.jsonlines.write(verra,   "./output/projects.jsonl")
+    # Layer 1 - Individual Articles (enriched_news.jsonl)
+    out_company_enriched = company_enriched.select(
+        news_id = pw.this.news_id,
+        title = pw.this.title,
+        summary = pw.this.summary,
+        published = pw.this.published,
+        source = pw.this.source,
+        link = pw.this.link,
+        classification = pw.this.classification,
+        ticker = pw.this.ticker,
+        theme = pw.cast(str, ""),
+        sentiment_score = pw.this.sentiment_score,
+        inserted_at = pw.this.inserted_at,
+        pipeline_latency_ms = pw.this.pipeline_latency_ms,
+        processing_timestamp = get_current_timestamp_ms(pw.this.inserted_at),
+    )
 
-    # Enriched intelligence streams
-    pw.io.jsonlines.write(company_enriched,  "./output/enriched_news.jsonl")
-    pw.io.jsonlines.write(company_risk,      "./output/company_risk.jsonl")
-    pw.io.jsonlines.write(macro_risk,        "./output/macro_trends.jsonl")
-    pw.io.jsonlines.write(high_impact_company, "./output/high_impact_events.jsonl")
-    pw.io.jsonlines.write(high_impact_macro,   "./output/high_impact_events.jsonl")
+    out_macro_enriched = macro_enriched.select(
+        news_id = pw.this.news_id,
+        title = pw.this.title,
+        summary = pw.this.summary,
+        published = pw.this.published,
+        source = pw.this.source,
+        link = pw.this.link,
+        classification = pw.this.classification,
+        ticker = pw.cast(str, ""),
+        theme = pw.this.theme,
+        sentiment_score = pw.this.sentiment_score,
+        inserted_at = pw.this.inserted_at,
+        pipeline_latency_ms = pw.this.pipeline_latency_ms,
+        processing_timestamp = get_current_timestamp_ms(pw.this.inserted_at),
+    )
+
+    out_enriched_news = pw.Table.concat(
+        out_company_enriched.promise_universes_are_disjoint(out_macro_enriched),
+        out_macro_enriched
+    )
+
+    # Layer 2 - Aggregated Analytics (company_risk.jsonl, macro_trends.jsonl)
+    out_company_risk = company_risk.select(
+        ticker = pw.this.ticker,
+        company_name = pw.this.company_name,
+        headline_sample = pw.this.headline_sample,
+        article_count = pw.this.article_count,
+        source_count = pw.this.source_count,
+        rolling_sentiment = pw.this.rolling_sentiment,
+        velocity = pw.this.velocity,
+        confidence = pw.this.confidence,
+        risk_score = pw.this.risk_score,
+        change_percent = pw.this.change_percent,
+        stock_price = pw.this.stock_price,
+        processing_timestamp = get_current_timestamp_ms(pw.this.article_count),
+    )
+
+    out_macro_trends = macro_risk.select(
+        theme = pw.this.theme,
+        headline_sample = pw.this.headline_sample,
+        article_count = pw.this.article_count,
+        source_count = pw.this.source_count,
+        rolling_sentiment = pw.this.rolling_sentiment,
+        velocity = pw.this.velocity,
+        confidence = pw.this.confidence,
+        processing_timestamp = get_current_timestamp_ms(pw.this.article_count),
+    )
+
+    # Layer 3 - High Impact Events (high_impact_events.jsonl)
+    out_high_impact_company = high_impact_company.select(
+        event_type = pw.this.event_type,
+        classification = pw.this.classification,
+        ticker = pw.this.ticker,
+        theme = pw.cast(str, ""),
+        headline_sample = pw.this.headline_sample,
+        rolling_sentiment = pw.this.rolling_sentiment,
+        velocity = pw.this.velocity,
+        confidence = pw.this.confidence,
+        risk_score = pw.this.risk_score,
+        article_count = pw.this.article_count,
+        source_count = pw.this.source_count,
+        change_percent = pw.this.change_percent,
+        processing_timestamp = get_current_timestamp_ms(pw.this.article_count),
+    )
+
+    out_high_impact_macro = high_impact_macro.select(
+        event_type = pw.this.event_type,
+        classification = pw.this.classification,
+        ticker = pw.cast(str, ""),
+        theme = pw.this.theme,
+        headline_sample = pw.this.headline_sample,
+        rolling_sentiment = pw.this.rolling_sentiment,
+        velocity = pw.this.velocity,
+        confidence = pw.this.confidence,
+        risk_score = pw.this.risk_score,
+        article_count = pw.this.article_count,
+        source_count = pw.this.source_count,
+        change_percent = pw.this.change_percent,
+        processing_timestamp = get_current_timestamp_ms(pw.this.article_count),
+    )
+
+    out_high_impact_events = pw.Table.concat(
+        out_high_impact_company.promise_universes_are_disjoint(out_high_impact_macro),
+        out_high_impact_macro
+    )
+
+    # Writers
+    pw.io.jsonlines.write(out_enriched_news, "./output/enriched_news.jsonl")
+    pw.io.jsonlines.write(out_company_risk, "./output/company_risk.jsonl")
+    pw.io.jsonlines.write(out_macro_trends, "./output/macro_trends.jsonl")
+    pw.io.jsonlines.write(out_high_impact_events, "./output/high_impact_events.jsonl")
+    pw.io.jsonlines.write(verra, "./output/projects.jsonl")
 
     print("✅ Market Intelligence Pipeline ready.")
-    print(f"   Outputs: news.jsonl, finance.jsonl, enriched_news.jsonl,")
-    print(f"            company_risk.jsonl, macro_trends.jsonl, high_impact_events.jsonl")
+    print(f"   Outputs: enriched_news.jsonl, company_risk.jsonl, macro_trends.jsonl, high_impact_events.jsonl, projects.jsonl")
 
     return (
-        news, finance, verra,
-        company_risk, macro_risk,
-        high_impact_company, high_impact_macro,
+        out_enriched_news, out_company_risk, out_macro_trends, out_high_impact_events, verra
     )
