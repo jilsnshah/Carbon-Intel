@@ -43,120 +43,90 @@ const Dashboard = () => {
 
   // Fetch data from backend on mount
   React.useEffect(() => {
-    const fetchData = async () => {
-      try {
-        setLoading(true);
-        setLoadingSteps([]);
-        
-        // Step 1: Fetching companies
-        setCurrentLoadingStep('Loading company data...');
-        setLoadingSteps([{ step: 1, message: 'Fetching companies...', timestamp: Date.now() }]);
-        const companiesPromise = api.getCompanies();
-        
-        // Step 2: Fetching news
-        setCurrentLoadingStep('Loading latest news...');
-        setLoadingSteps(prev => [...prev, { step: 2, message: 'Fetching news articles...', timestamp: Date.now() }]);
-        const newsPromise = api.getEnrichedNews(350);
-        
-        // Step 3: Fetching analytics
-        setCurrentLoadingStep('Loading analytics...');
-        setLoadingSteps(prev => [...prev, { step: 3, message: 'Analyzing market data...', timestamp: Date.now() }]);
-        const analyticsPromise = api.getAnalytics();
-        
-        const [companiesData, newsData, analyticsData] = await Promise.all([
-          companiesPromise,
-          newsPromise,
-          analyticsPromise,
-        ]);
-        setAllCompanies(companiesData || []);
+    setLoading(true);
+    setLoadingSteps([{ step: 1, message: 'Initializing dashboard widgets...', timestamp: Date.now() }]);
 
-        // Fetch intelligence data (Pathway outputs) — non-blocking
-        api.getHighImpactEvents(20).then(d => setHighImpactEvents(d?.events || [])).catch(() => {});
-        api.getCompanyRisk(20).then(d => setCompanyRisk(d?.companies || [])).catch(() => {});
-        api.getMacroTrends(15).then(d => setMacroTrends(d?.themes || [])).catch(() => {});
-
-        console.log("✅ Companies loaded:", companiesData?.length, "companies");
-        console.log("📊 Sample company data:", companiesData?.[0]);
-        // Ensure newsData is always an array - API returns {count, data} or {count, articles}
-        const newsArray = Array.isArray(newsData)
-          ? newsData
-          : newsData?.data || newsData?.articles || [];
-        // Sort news by date (latest first)
-        const sortedNews = newsArray.sort((a, b) => {
-          const dateA = new Date(a.date || a.published || 0);
-          const dateB = new Date(b.date || b.published || 0);
-          return dateB - dateA; // Descending order (latest first)
-        });
-        setNews(sortedNews);
-        console.log("✅ News loaded:", sortedNews.length, "articles");
-        console.log("📊 Analytics loaded:", analyticsData);
-        console.log("📊 Projects metrics:", analyticsData?.projects);
-        setAnalytics(analyticsData);
-        setError(null);
-        
-        // Final step
-        setLoadingSteps(prev => [...prev, { step: 4, message: 'Dashboard ready!', timestamp: Date.now() }]);
-        setCurrentLoadingStep(null);
-      } catch (err) {
-        console.error("Error fetching data:", err);
-        setError("Failed to load data. Please check if backend is running.");
-        // Fallback to empty arrays
+    // Independent widget loading
+    api.getCompanies()
+      .then(d => setAllCompanies(d || []))
+      .catch(err => {
+        console.error("Error fetching companies:", err);
         setAllCompanies([]);
-        setNews([]);
-        setCurrentLoadingStep(null);
-      } finally {
-        setLoading(false);
-      }
-    };
+      });
 
-    fetchData();
+    api.getEnrichedNews(350)
+      .then(d => {
+        const newsArray = Array.isArray(d) ? d : d?.data || d?.articles || [];
+        const sortedNews = newsArray.sort((a, b) => new Date(b.date || b.published || 0) - new Date(a.date || a.published || 0));
+        setNews(sortedNews);
+      })
+      .catch(err => {
+        console.error("Error fetching news:", err);
+        setNews([]);
+      });
+
+    api.getAnalytics()
+      .then(d => setAnalytics(d))
+      .catch(err => console.error("Error fetching analytics:", err));
+
+    api.getHighImpactEvents(20)
+      .then(d => setHighImpactEvents(d?.events || d || []))
+      .catch(err => console.error("Error fetching high impact events:", err));
+
+    api.getCompanyRisk(20)
+      .then(d => setCompanyRisk(d?.companies || d || []))
+      .catch(err => console.error("Error fetching company risk:", err));
+
+    api.getMacroTrends(15)
+      .then(d => setMacroTrends(d?.themes || d || []))
+      .catch(err => console.error("Error fetching macro trends:", err));
+
+    setLoadingSteps(prev => [...prev, { step: 4, message: 'Dashboard ready!', timestamp: Date.now() }]);
+    setCurrentLoadingStep(null);
+    setLoading(false);
+    setError(null);
 
     // Set up WebSocket for real-time updates
     try {
       api.initWebSocket();
 
-      // Listen for analytics updates (broadcast every 10 seconds)
-      api.onDataUpdate("analytics", (data) => {
-        console.log("📊 Analytics updated via WebSocket:", data);
-        setAnalytics(data);
-        setLastUpdate(new Date().toLocaleTimeString());
-      });
-
-      // Incremental state patching for PostgreSQL triggers
-      api.onDataUpdate("company_updated", (company) => {
-        setAllCompanies(prev => {
-          const idx = prev.findIndex(c => c.ticker === company.ticker);
-          if (idx >= 0) {
-            const newArr = [...prev];
-            newArr[idx] = { ...newArr[idx], ...company };
-            return newArr;
-          }
-          return [...prev, company];
-        });
-
-        // Also update watchlist if it's there
+      // PostgreSQL Channel Listeners (Statement-Level Batches)
+      api.onDataUpdate("company_risk_updated", (data) => {
+        setAllCompanies(data);
+        setCompanyRisk(data);
         setWatchlist(prev => {
-          const idx = prev.findIndex(c => c.ticker === company.ticker || c.id === company.ticker);
-          if (idx >= 0) {
-            const newArr = [...prev];
-            newArr[idx] = { ...newArr[idx], ...company };
-            return newArr;
-          }
-          return prev;
+          if (!prev || prev.length === 0) return prev;
+          return prev.map(item => {
+            const updated = data.find(c => c.ticker === item.ticker || c.ticker === item.id);
+            return updated ? { ...item, ...updated } : item;
+          });
         });
       });
 
-      api.onDataUpdate("news_added", (article) => {
-        setNews(prev => {
-          const exists = prev.some(n => n.news_id === article.news_id);
-          if (exists) return prev;
-          const newArr = [article, ...prev];
-          return newArr.sort((a, b) => new Date(b.published || 0) - new Date(a.published || 0)).slice(0, 50);
-        });
+      api.onDataUpdate("enriched_news_updated", (data) => {
+        const newsArray = Array.isArray(data) ? data : data?.data || data?.articles || [];
+        const sortedNews = newsArray.sort((a, b) => new Date(b.date || b.published || 0) - new Date(a.date || a.published || 0));
+        setNews(sortedNews);
       });
 
-      api.onDataUpdate("news_removed", (data) => {
-        setNews(prev => prev.filter(n => n.news_id !== data.id));
+      api.onDataUpdate("macro_trends_updated", (data) => {
+        setMacroTrends(data);
+      });
+
+      api.onDataUpdate("high_impact_events_updated", (data) => {
+        setHighImpactEvents(data);
+      });
+
+      api.onDataUpdate("projects_updated", (data) => {
+        const projects = Array.isArray(data) ? data : [];
+        const total = projects.length;
+        const total_supply = projects.reduce((acc, p) => acc + (p.available_credits || 0), 0);
+        const validPriceCount = projects.filter(p => p.price).length || 1;
+        const avg_price = projects.reduce((acc, p) => acc + (p.price || 0), 0) / validPriceCount;
+        setAnalytics(prev => ({
+          ...prev,
+          projects: { total, total_supply, avg_price }
+        }));
       });
 
       // Listen for watchlist commands (from other tabs or AI bot)
@@ -1218,7 +1188,7 @@ const Dashboard = () => {
                                 </div>
                                 <div className="flex flex-col">
                                   <span className={`text-[9px] uppercase tracking-wider font-semibold mb-0.5 ${theme === "dark" ? "text-slate-500" : "text-slate-400"}`}>Vol(1h/24h)</span>
-                                  <span className={`text-xs font-bold ${theme === "dark" ? "text-slate-300" : "text-slate-700"}`}>{risk.articles_last_hour} / {risk.articles_last_24h || 0}</span>
+                                  <span className={`text-xs font-bold ${theme === "dark" ? "text-slate-300" : "text-slate-700"}`}>{risk.article_count} / {risk.source_count || 0}</span>
                                 </div>
                                 <div className="flex flex-col">
                                   <span className={`text-[9px] uppercase tracking-wider font-semibold mb-0.5 ${theme === "dark" ? "text-slate-500" : "text-slate-400"}`}>Velocity</span>
@@ -1263,7 +1233,7 @@ const Dashboard = () => {
                                 </div>
                                 <div className="flex flex-col">
                                   <span className={`text-[9px] uppercase tracking-wider font-semibold mb-0.5 ${theme === "dark" ? "text-slate-500" : "text-slate-400"}`}>Vol(1h/24h)</span>
-                                  <span className={`text-xs font-bold ${theme === "dark" ? "text-slate-300" : "text-slate-700"}`}>{trend.articles_last_hour} / {trend.articles_last_24h || 0}</span>
+                                  <span className={`text-xs font-bold ${theme === "dark" ? "text-slate-300" : "text-slate-700"}`}>{trend.article_count} / {trend.source_count || 0}</span>
                                 </div>
                                 <div className="flex flex-col">
                                   <span className={`text-[9px] uppercase tracking-wider font-semibold mb-0.5 ${theme === "dark" ? "text-slate-500" : "text-slate-400"}`}>Velocity</span>
@@ -1306,7 +1276,7 @@ const Dashboard = () => {
                               </div>
                               <p className={`text-sm leading-relaxed mb-4 ${theme === "dark" ? "text-slate-300" : "text-slate-700"}`}>
                                 {ev.ticker 
-                                  ? `Detected high risk (${ev.risk_score}) with high confidence (${ev.confidence}). Rapid sentiment decline (${ev.rolling_sentiment}) in ${ev.articles_last_hour} articles.` 
+                                  ? `Detected high risk (${ev.risk_score}) with high confidence (${ev.confidence}). Rapid sentiment decline (${ev.rolling_sentiment}) in ${ev.article_count} articles.` 
                                   : `Macro theme '${ev.theme}' showing severe stress. Confidence: ${ev.confidence}.`}
                               </p>
                               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
@@ -1320,7 +1290,7 @@ const Dashboard = () => {
                                 </div>
                                 <div className="flex flex-col">
                                   <span className={`text-[9px] uppercase tracking-wider font-semibold mb-0.5 ${theme === "dark" ? "text-rose-500/60" : "text-rose-400"}`}>Vol(1h/24h)</span>
-                                  <span className={`text-xs font-bold ${theme === "dark" ? "text-rose-400" : "text-rose-600"}`}>{ev.article_count || ev.articles_last_hour || 0} / {ev.articles_last_24h || 0}</span>
+                                  <span className={`text-xs font-bold ${theme === "dark" ? "text-rose-400" : "text-rose-600"}`}>{ev.article_count || 0} / {ev.source_count || 0}</span>
                                 </div>
                                 <div className="flex flex-col">
                                   <span className={`text-[9px] uppercase tracking-wider font-semibold mb-0.5 ${theme === "dark" ? "text-rose-500/60" : "text-rose-400"}`}>Latency</span>

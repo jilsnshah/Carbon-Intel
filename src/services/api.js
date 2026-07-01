@@ -72,13 +72,11 @@ export const initWebSocket = () => {
   });
 
   // Incremental PostgreSQL triggers
-  socket.on("company_updated", (data) => socketCallbacks.company_updated?.(data));
-  socket.on("news_added", (data) => socketCallbacks.news_added?.(data));
-  socket.on("news_removed", (data) => socketCallbacks.news_removed?.(data));
-  socket.on("trend_updated", (data) => socketCallbacks.trend_updated?.(data));
-  socket.on("project_updated", (data) => socketCallbacks.project_updated?.(data));
-  socket.on("event_updated", (data) => socketCallbacks.event_updated?.(data));
-  socket.on("event_removed", (data) => socketCallbacks.event_removed?.(data));
+  socket.on("enriched_news_updated", (data) => socketCallbacks.enriched_news_updated?.(data));
+  socket.on("company_risk_updated", (data) => socketCallbacks.company_risk_updated?.(data));
+  socket.on("macro_trends_updated", (data) => socketCallbacks.macro_trends_updated?.(data));
+  socket.on("high_impact_events_updated", (data) => socketCallbacks.high_impact_events_updated?.(data));
+  socket.on("projects_updated", (data) => socketCallbacks.projects_updated?.(data));
 
   // Frontend action listeners
   socket.on("change_theme", (data) => {

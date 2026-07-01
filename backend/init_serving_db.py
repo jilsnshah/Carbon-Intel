@@ -131,29 +131,18 @@ def create_schema_and_triggers():
         cur.execute("""
         CREATE OR REPLACE FUNCTION notify_table_update() RETURNS trigger AS $$
         DECLARE
-            payload JSON;
             channel_name TEXT;
         BEGIN
-            IF TG_OP = 'DELETE' THEN
-                payload = row_to_json(OLD);
-            ELSE
-                payload = row_to_json(NEW);
-            END IF;
-            
             -- Channel name corresponds directly to table_name_updated (e.g. enriched_news_updated)
             channel_name := TG_TABLE_NAME || '_updated';
             
             PERFORM pg_notify(channel_name, json_build_object(
                 'table', TG_TABLE_NAME,
                 'action', TG_OP,
-                'data', payload
+                'type', 'statement'
             )::text);
             
-            IF TG_OP = 'DELETE' THEN
-                RETURN OLD;
-            ELSE
-                RETURN NEW;
-            END IF;
+            RETURN NULL;
         END;
         $$ LANGUAGE plpgsql;
         """)
@@ -165,7 +154,7 @@ def create_schema_and_triggers():
             cur.execute(f"""
             CREATE TRIGGER trigger_notify_{table}
             AFTER INSERT OR UPDATE OR DELETE ON {table}
-            FOR EACH ROW EXECUTE FUNCTION notify_table_update();
+            FOR EACH STATEMENT EXECUTE FUNCTION notify_table_update();
             """)
 
         # 3. Create limit trigger for enriched_news

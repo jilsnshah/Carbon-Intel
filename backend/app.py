@@ -187,7 +187,7 @@ def serialize_for_socket(data):
 
 # Background data pusher - broadcasts on data changes
 def background_data_pusher():
-    """Listen to PostgreSQL for row-level events and broadcast immediately"""
+    """Listen to PostgreSQL for statement-level events and broadcast batches"""
     import select
     import json
     import psycopg2
@@ -203,11 +203,13 @@ def background_data_pusher():
             curs.execute("LISTEN macro_trends_updated;")
             curs.execute("LISTEN high_impact_events_updated;")
             curs.execute("LISTEN projects_updated;")
-            logger.info("👂 Background pusher listening on individual table channels")
+            logger.info("👂 Background pusher listening on individual table channels (STATEMENT-LEVEL)")
             break
         except Exception as e:
             logger.error(f"Waiting for DB... {e}")
             time.sleep(2)
+            
+    last_broadcast_state = {}
             
     while True:
         try:
@@ -215,15 +217,33 @@ def background_data_pusher():
                 pass
             else:
                 conn.poll()
+                
+                channels_to_update = set()
                 while conn.notifies:
                     notify = conn.notifies.pop(0)
-                    payload = json.loads(notify.payload)
+                    channels_to_update.add(notify.channel)
+                
+                for channel in channels_to_update:
+                    data = None
+                    if channel == 'enriched_news_updated':
+                        data = db_client.get_enriched_news(100)
+                    elif channel == 'company_risk_updated':
+                        data = db_client.get_company_risk(50)
+                    elif channel == 'macro_trends_updated':
+                        data = db_client.get_macro_trends(30)
+                    elif channel == 'high_impact_events_updated':
+                        data = db_client.get_high_impact_events(50)
+                    elif channel == 'projects_updated':
+                        data = db_client.get_projects(100)
                     
-                    event_name = notify.channel
-                    data = payload.get('data')
-                    
-                    if event_name and data:
-                        socketio.emit(event_name, serialize_for_socket(data))
+                    if data is not None:
+                        # Compare with previous state
+                        data_hash = hash(json.dumps(data, sort_keys=True, default=str))
+                        if last_broadcast_state.get(channel) != data_hash:
+                            last_broadcast_state[channel] = data_hash
+                            socketio.emit(channel, serialize_for_socket(data))
+                            logger.info(f"📤 Emitting WS batch update for {channel}")
+                            
         except Exception as e:
             logger.error(f"Error in background pusher: {e}")
             time.sleep(2)

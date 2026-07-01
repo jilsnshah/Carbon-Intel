@@ -63,10 +63,10 @@ class DatabaseClient:
         return self._fetch_all("SELECT * FROM company_risk ORDER BY risk_score DESC NULLS LAST LIMIT %s", (limit,))
 
     def get_macro_trends(self, limit=30):
-        return self._fetch_all("SELECT * FROM macro_trends ORDER BY risk_score DESC NULLS LAST LIMIT %s", (limit,))
+        return self._fetch_all("SELECT * FROM macro_trends ORDER BY article_count DESC NULLS LAST LIMIT %s", (limit,))
 
     def get_projects(self, limit=5000):
-        return self._fetch_all("SELECT * FROM projects ORDER BY updated_at DESC NULLS LAST LIMIT %s", (limit,))
+        return self._fetch_all("SELECT * FROM projects LIMIT %s", (limit,))
 
     def get_high_impact_events(self, limit=50):
         return self._fetch_all("SELECT * FROM high_impact_events ORDER BY risk_score DESC NULLS LAST LIMIT %s", (limit,))

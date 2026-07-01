@@ -38,9 +38,11 @@ class ProjectsService:
             Dict with projects data
         """
         try:
-            projects = self.pathway_reader.get_projects(country=country, limit=limit)
+            projects = self.pathway_reader.get_projects(limit=limit)
             
-            # Apply category filter if provided
+            # Apply filters if provided
+            if country:
+                projects = [p for p in projects if p.get('country') == country]
             if category:
                 projects = [p for p in projects if p.get('category') == category]
             
