@@ -1190,12 +1190,12 @@ const Dashboard = () => {
                                   <span className={`text-xs font-bold ${theme === "dark" ? "text-slate-300" : "text-slate-700"}`}>{Number(risk.rolling_sentiment || 0).toFixed(2)}</span>
                                 </div>
                                 <div className="flex flex-col">
-                                  <span className={`text-[9px] uppercase tracking-wider font-semibold mb-0.5 ${theme === "dark" ? "text-slate-500" : "text-slate-400"}`}>Vol(1h/24h)</span>
-                                  <span className={`text-xs font-bold ${theme === "dark" ? "text-slate-300" : "text-slate-700"}`}>{risk.articles_last_hour || 0} / {risk.articles_last_24h || 0}</span>
+                                  <span className={`text-[9px] uppercase tracking-wider font-semibold mb-0.5 ${theme === "dark" ? "text-slate-500" : "text-slate-400"}`}>Volume</span>
+                                  <span className={`text-xs font-bold ${theme === "dark" ? "text-slate-300" : "text-slate-700"}`}>{risk.source_count || 0} Sources</span>
                                 </div>
                                 <div className="flex flex-col">
-                                  <span className={`text-[9px] uppercase tracking-wider font-semibold mb-0.5 ${theme === "dark" ? "text-slate-500" : "text-slate-400"}`}>Velocity</span>
-                                  <span className={`text-xs font-bold ${theme === "dark" ? "text-slate-300" : "text-slate-700"}`}>{risk.velocity}</span>
+                                  <span className={`text-[9px] uppercase tracking-wider font-semibold mb-0.5 ${theme === "dark" ? "text-slate-500" : "text-slate-400"}`}>Velocity (1h/24h)</span>
+                                  <span className={`text-xs font-bold ${theme === "dark" ? "text-slate-300" : "text-slate-700"}`}>{risk.articles_last_hour || 0} / {risk.articles_last_24h || 0}</span>
                                 </div>
                                 <div className="flex flex-col col-span-2 md:col-span-1">
                                   <span className={`text-[9px] uppercase tracking-wider font-semibold mb-0.5 ${theme === "dark" ? "text-slate-500" : "text-slate-400"}`}>Latency</span>
@@ -1235,12 +1235,12 @@ const Dashboard = () => {
                                   <span className={`text-xs font-bold ${theme === "dark" ? "text-slate-300" : "text-slate-700"}`}>{trend.confidence}</span>
                                 </div>
                                 <div className="flex flex-col">
-                                  <span className={`text-[9px] uppercase tracking-wider font-semibold mb-0.5 ${theme === "dark" ? "text-slate-500" : "text-slate-400"}`}>Vol(1h/24h)</span>
-                                  <span className={`text-xs font-bold ${theme === "dark" ? "text-slate-300" : "text-slate-700"}`}>{trend.articles_last_hour || 0} / {trend.articles_last_24h || 0}</span>
+                                  <span className={`text-[9px] uppercase tracking-wider font-semibold mb-0.5 ${theme === "dark" ? "text-slate-500" : "text-slate-400"}`}>Volume</span>
+                                  <span className={`text-xs font-bold ${theme === "dark" ? "text-slate-300" : "text-slate-700"}`}>{trend.source_count || 0} Sources</span>
                                 </div>
                                 <div className="flex flex-col">
-                                  <span className={`text-[9px] uppercase tracking-wider font-semibold mb-0.5 ${theme === "dark" ? "text-slate-500" : "text-slate-400"}`}>Velocity</span>
-                                  <span className={`text-xs font-bold ${theme === "dark" ? "text-slate-300" : "text-slate-700"}`}>{trend.velocity}</span>
+                                  <span className={`text-[9px] uppercase tracking-wider font-semibold mb-0.5 ${theme === "dark" ? "text-slate-500" : "text-slate-400"}`}>Velocity (1h/24h)</span>
+                                  <span className={`text-xs font-bold ${theme === "dark" ? "text-slate-300" : "text-slate-700"}`}>{trend.articles_last_hour || 0} / {trend.articles_last_24h || 0}</span>
                                 </div>
                                 <div className="flex flex-col col-span-2 md:col-span-1">
                                   <span className={`text-[9px] uppercase tracking-wider font-semibold mb-0.5 ${theme === "dark" ? "text-slate-500" : "text-slate-400"}`}>Latency</span>
@@ -1284,16 +1284,16 @@ const Dashboard = () => {
                               </p>
                               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                                 <div className="flex flex-col">
-                                  <span className={`text-[9px] uppercase tracking-wider font-semibold mb-0.5 ${theme === "dark" ? "text-rose-500/60" : "text-rose-400"}`}>Velocity</span>
-                                  <span className={`text-xs font-bold ${theme === "dark" ? "text-rose-400" : "text-rose-600"}`}>{ev.velocity}</span>
+                                  <span className={`text-[9px] uppercase tracking-wider font-semibold mb-0.5 ${theme === "dark" ? "text-rose-500/60" : "text-rose-400"}`}>Velocity (1h/24h)</span>
+                                  <span className={`text-xs font-bold ${theme === "dark" ? "text-rose-400" : "text-rose-600"}`}>{ev.articles_last_hour || 0} / {ev.articles_last_24h || 0}</span>
                                 </div>
                                 <div className="flex flex-col">
                                   <span className={`text-[9px] uppercase tracking-wider font-semibold mb-0.5 ${theme === "dark" ? "text-rose-500/60" : "text-rose-400"}`}>Sentiment</span>
                                   <span className={`text-xs font-bold ${theme === "dark" ? "text-rose-400" : "text-rose-600"}`}>{Number(ev.rolling_sentiment || 0).toFixed(2)}</span>
                                 </div>
                                 <div className="flex flex-col">
-                                  <span className={`text-[9px] uppercase tracking-wider font-semibold mb-0.5 ${theme === "dark" ? "text-rose-500/60" : "text-rose-400"}`}>Vol(1h/24h)</span>
-                                  <span className={`text-xs font-bold ${theme === "dark" ? "text-rose-400" : "text-rose-600"}`}>{ev.articles_last_hour || 0} / {ev.articles_last_24h || 0}</span>
+                                  <span className={`text-[9px] uppercase tracking-wider font-semibold mb-0.5 ${theme === "dark" ? "text-rose-500/60" : "text-rose-400"}`}>Volume</span>
+                                  <span className={`text-xs font-bold ${theme === "dark" ? "text-rose-400" : "text-rose-600"}`}>{ev.source_count || 0} Sources</span>
                                 </div>
                                 <div className="flex flex-col">
                                   <span className={`text-[9px] uppercase tracking-wider font-semibold mb-0.5 ${theme === "dark" ? "text-rose-500/60" : "text-rose-400"}`}>Latency</span>
