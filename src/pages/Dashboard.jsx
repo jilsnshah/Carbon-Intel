@@ -1,10 +1,24 @@
 import React from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { Plus, ExternalLink, Trash2, X, Sparkles, Activity, Globe } from "lucide-react";
+import { Activity, Globe, Leaf, TrendingUp, AlertTriangle, ShieldAlert, Sparkles, Zap, ArrowUpRight, ArrowDownRight, ExternalLink, Plus, Trash2, X } from "lucide-react";
 import DashboardChatSidebar from "../components/DashboardChatSidebar";
 import { ThemeContext } from "../context/ThemeContext";
 import Fuse from "fuse.js";
 import api from "../services/api";
+
+// Helper to extract latency from latest news for a specific ticker or theme
+const getLatestLatency = (newsArray, tickerOrTheme, isMacro = false) => {
+  if (!newsArray || newsArray.length === 0) return 'N/A';
+  const filtered = isMacro 
+    ? newsArray.filter(n => n.theme === tickerOrTheme) 
+    : newsArray.filter(n => n.ticker === tickerOrTheme);
+  
+  if (filtered.length > 0 && filtered[0].pipeline_latency_ms) {
+    return `${filtered[0].pipeline_latency_ms}ms`;
+  }
+  return 'N/A';
+};
 
 const Dashboard = () => {
   const { theme } = React.useContext(ThemeContext);
@@ -66,7 +80,20 @@ const Dashboard = () => {
       });
 
     api.getAnalytics()
-      .then(d => setAnalytics(d))
+      .then(d => {
+        // Fetch projects to populate initial analytics metrics
+        api.getProjects(1000).then(projectsArray => {
+          const projects = Array.isArray(projectsArray) ? projectsArray : projectsArray?.data || [];
+          const total = projects.length;
+          const total_supply = projects.reduce((acc, p) => acc + (p.available_credits || 0), 0);
+          const validPriceCount = projects.filter(p => p.price).length || 1;
+          const avg_price = projects.reduce((acc, p) => acc + (p.price || 0), 0) / validPriceCount;
+          setAnalytics({
+            ...d,
+            projects: { total, total_supply, avg_price }
+          });
+        }).catch(() => setAnalytics(d));
+      })
       .catch(err => console.error("Error fetching analytics:", err));
 
     api.getHighImpactEvents(20)
@@ -1184,11 +1211,11 @@ const Dashboard = () => {
                                 </div>
                                 <div className="flex flex-col">
                                   <span className={`text-[9px] uppercase tracking-wider font-semibold mb-0.5 ${theme === "dark" ? "text-slate-500" : "text-slate-400"}`}>Rolling Sent</span>
-                                  <span className={`text-xs font-bold ${theme === "dark" ? "text-slate-300" : "text-slate-700"}`}>{risk.rolling_sentiment}</span>
+                                  <span className={`text-xs font-bold ${theme === "dark" ? "text-slate-300" : "text-slate-700"}`}>{Number(risk.rolling_sentiment || 0).toFixed(2)}</span>
                                 </div>
                                 <div className="flex flex-col">
-                                  <span className={`text-[9px] uppercase tracking-wider font-semibold mb-0.5 ${theme === "dark" ? "text-slate-500" : "text-slate-400"}`}>Vol(1h/24h)</span>
-                                  <span className={`text-xs font-bold ${theme === "dark" ? "text-slate-300" : "text-slate-700"}`}>{risk.article_count} / {risk.source_count || 0}</span>
+                                  <span className={`text-[9px] uppercase tracking-wider font-semibold mb-0.5 ${theme === "dark" ? "text-slate-500" : "text-slate-400"}`}>Articles</span>
+                                  <span className={`text-xs font-bold ${theme === "dark" ? "text-slate-300" : "text-slate-700"}`}>{risk.article_count}</span>
                                 </div>
                                 <div className="flex flex-col">
                                   <span className={`text-[9px] uppercase tracking-wider font-semibold mb-0.5 ${theme === "dark" ? "text-slate-500" : "text-slate-400"}`}>Velocity</span>
@@ -1196,7 +1223,7 @@ const Dashboard = () => {
                                 </div>
                                 <div className="flex flex-col col-span-2 md:col-span-1">
                                   <span className={`text-[9px] uppercase tracking-wider font-semibold mb-0.5 ${theme === "dark" ? "text-slate-500" : "text-slate-400"}`}>Latency</span>
-                                  <span className={`text-xs font-bold text-teal-400`}>{risk.pipeline_latency_ms ? `${risk.pipeline_latency_ms}ms` : 'N/A'}</span>
+                                  <span className={`text-xs font-bold text-teal-400`}>{getLatestLatency(news, risk.ticker, false)}</span>
                                 </div>
                               </div>
                             </div>
@@ -1225,15 +1252,15 @@ const Dashboard = () => {
                               <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
                                 <div className="flex flex-col">
                                   <span className={`text-[9px] uppercase tracking-wider font-semibold mb-0.5 ${theme === "dark" ? "text-slate-500" : "text-slate-400"}`}>Rolling Sent</span>
-                                  <span className={`text-xs font-bold ${theme === "dark" ? "text-slate-300" : "text-slate-700"}`}>{trend.rolling_sentiment}</span>
+                                  <span className={`text-xs font-bold ${theme === "dark" ? "text-slate-300" : "text-slate-700"}`}>{Number(trend.rolling_sentiment || 0).toFixed(2)}</span>
                                 </div>
                                 <div className="flex flex-col">
                                   <span className={`text-[9px] uppercase tracking-wider font-semibold mb-0.5 ${theme === "dark" ? "text-slate-500" : "text-slate-400"}`}>Conf</span>
                                   <span className={`text-xs font-bold ${theme === "dark" ? "text-slate-300" : "text-slate-700"}`}>{trend.confidence}</span>
                                 </div>
                                 <div className="flex flex-col">
-                                  <span className={`text-[9px] uppercase tracking-wider font-semibold mb-0.5 ${theme === "dark" ? "text-slate-500" : "text-slate-400"}`}>Vol(1h/24h)</span>
-                                  <span className={`text-xs font-bold ${theme === "dark" ? "text-slate-300" : "text-slate-700"}`}>{trend.article_count} / {trend.source_count || 0}</span>
+                                  <span className={`text-[9px] uppercase tracking-wider font-semibold mb-0.5 ${theme === "dark" ? "text-slate-500" : "text-slate-400"}`}>Articles</span>
+                                  <span className={`text-xs font-bold ${theme === "dark" ? "text-slate-300" : "text-slate-700"}`}>{trend.article_count}</span>
                                 </div>
                                 <div className="flex flex-col">
                                   <span className={`text-[9px] uppercase tracking-wider font-semibold mb-0.5 ${theme === "dark" ? "text-slate-500" : "text-slate-400"}`}>Velocity</span>
@@ -1241,7 +1268,7 @@ const Dashboard = () => {
                                 </div>
                                 <div className="flex flex-col col-span-2 md:col-span-1">
                                   <span className={`text-[9px] uppercase tracking-wider font-semibold mb-0.5 ${theme === "dark" ? "text-slate-500" : "text-slate-400"}`}>Latency</span>
-                                  <span className={`text-xs font-bold text-indigo-400`}>{trend.pipeline_latency_ms ? `${trend.pipeline_latency_ms}ms` : 'N/A'}</span>
+                                  <span className={`text-xs font-bold text-indigo-400`}>{getLatestLatency(news, trend.theme, true)}</span>
                                 </div>
                               </div>
                             </div>
@@ -1286,15 +1313,15 @@ const Dashboard = () => {
                                 </div>
                                 <div className="flex flex-col">
                                   <span className={`text-[9px] uppercase tracking-wider font-semibold mb-0.5 ${theme === "dark" ? "text-rose-500/60" : "text-rose-400"}`}>Sentiment</span>
-                                  <span className={`text-xs font-bold ${theme === "dark" ? "text-rose-400" : "text-rose-600"}`}>{ev.rolling_sentiment}</span>
+                                  <span className={`text-xs font-bold ${theme === "dark" ? "text-rose-400" : "text-rose-600"}`}>{Number(ev.rolling_sentiment || 0).toFixed(2)}</span>
                                 </div>
                                 <div className="flex flex-col">
-                                  <span className={`text-[9px] uppercase tracking-wider font-semibold mb-0.5 ${theme === "dark" ? "text-rose-500/60" : "text-rose-400"}`}>Vol(1h/24h)</span>
-                                  <span className={`text-xs font-bold ${theme === "dark" ? "text-rose-400" : "text-rose-600"}`}>{ev.article_count || 0} / {ev.source_count || 0}</span>
+                                  <span className={`text-[9px] uppercase tracking-wider font-semibold mb-0.5 ${theme === "dark" ? "text-rose-500/60" : "text-rose-400"}`}>Articles</span>
+                                  <span className={`text-xs font-bold ${theme === "dark" ? "text-rose-400" : "text-rose-600"}`}>{ev.article_count || 0}</span>
                                 </div>
                                 <div className="flex flex-col">
                                   <span className={`text-[9px] uppercase tracking-wider font-semibold mb-0.5 ${theme === "dark" ? "text-rose-500/60" : "text-rose-400"}`}>Latency</span>
-                                  <span className={`text-xs font-bold text-rose-400`}>{ev.pipeline_latency_ms ? `${ev.pipeline_latency_ms}ms` : 'N/A'}</span>
+                                  <span className={`text-xs font-bold text-rose-400`}>{ev.ticker ? getLatestLatency(news, ev.ticker, false) : getLatestLatency(news, ev.theme, true)}</span>
                                 </div>
                               </div>
                             </div>
