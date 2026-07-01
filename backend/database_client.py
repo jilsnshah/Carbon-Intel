@@ -96,9 +96,13 @@ class DatabaseClient:
         negative_news = len([n for n in news if n.get('sentiment') == 'Negative'])
         neutral_news = len([n for n in news if n.get('sentiment') == 'Neutral'])
         
+        valid_projects = [p for p in projects if p.get('price')]
+        total_supply = sum([p.get('available_credits', 0) for p in projects])
+        avg_price = sum([p.get('price', 0) for p in valid_projects]) / len(valid_projects) if valid_projects else 0
+        
         return {
             'analytics': {},
-            'projects': {'total': len(projects)},
+            'projects': {'total': len(projects), 'total_supply': total_supply, 'avg_price': avg_price},
             'finance': {'total_tickers': len(companies)},
             'news': {'total': len(news), 'by_sentiment': {'positive': positive_news, 'negative': negative_news, 'neutral': neutral_news}}
         }

@@ -355,6 +355,7 @@ def build_pipeline():
         N1 = pw.reducers.count(),
         rolling_sentiment = pw.reducers.avg(pw.coalesce(pw.this.sentiment_score, 0.0)),
         headline_sample = pw.reducers.latest(pw.this.title),
+        pipeline_latency_ms = pw.reducers.latest(pw.coalesce(pw.this.pipeline_latency_ms, 0.0)),
     )
     # Collapse to latest active window per ticker
     latest_1h_company = w_1h_company.groupby(pw.this.ticker).reduce(
@@ -362,6 +363,7 @@ def build_pipeline():
         N1 = pw.reducers.argmax(pw.this.t_end, pw.this.N1),
         rolling_sentiment = pw.reducers.argmax(pw.this.t_end, pw.this.rolling_sentiment),
         headline_sample = pw.reducers.argmax(pw.this.t_end, pw.this.headline_sample),
+        pipeline_latency_ms = pw.reducers.argmax(pw.this.t_end, pw.this.pipeline_latency_ms),
     )
 
     # 24 Hour Window: For N24 and unique source_count
@@ -392,6 +394,7 @@ def build_pipeline():
         N1 = pw.coalesce(pw.right.N1, 0),
         rolling_sentiment = pw.coalesce(pw.right.rolling_sentiment, 0.0),
         headline_sample = pw.coalesce(pw.right.headline_sample, ""),
+        pipeline_latency_ms = pw.coalesce(pw.right.pipeline_latency_ms, 0.0),
     )
 
     # 4c. Join with live stock price for market confirmation
@@ -409,6 +412,7 @@ def build_pipeline():
         headline_sample = pw.left.headline_sample,
         N1              = pw.left.N1,
         N24             = pw.left.N24,
+        pipeline_latency_ms = pw.left.pipeline_latency_ms,
     )
 
     # 4d. Media Velocity
@@ -456,12 +460,14 @@ def build_pipeline():
         N1 = pw.reducers.count(),
         rolling_sentiment = pw.reducers.avg(pw.coalesce(pw.this.sentiment_score, 0.0)),
         headline_sample = pw.reducers.latest(pw.this.title),
+        pipeline_latency_ms = pw.reducers.latest(pw.coalesce(pw.this.pipeline_latency_ms, 0.0)),
     )
     latest_1h_macro = w_1h_macro.groupby(pw.this.theme).reduce(
         theme = pw.this.theme,
         N1 = pw.reducers.argmax(pw.this.t_end, pw.this.N1),
         rolling_sentiment = pw.reducers.argmax(pw.this.t_end, pw.this.rolling_sentiment),
         headline_sample = pw.reducers.argmax(pw.this.t_end, pw.this.headline_sample),
+        pipeline_latency_ms = pw.reducers.argmax(pw.this.t_end, pw.this.pipeline_latency_ms),
     )
 
     w_24h_macro = macro_enriched.windowby(
@@ -484,13 +490,14 @@ def build_pipeline():
         latest_1h_macro,
         pw.left.theme == pw.right.theme
     ).select(
-        theme = pw.left.theme,
-        article_count = pw.left.N24,
-        source_count = pw.left.source_count,
+        theme           = pw.left.theme,
+        article_count   = pw.left.N24,
+        source_count    = pw.left.source_count,
         rolling_sentiment = pw.coalesce(pw.right.rolling_sentiment, 0.0),
         headline_sample = pw.coalesce(pw.right.headline_sample, ""),
-        N1 = pw.coalesce(pw.right.N1, 0),
-        N24 = pw.left.N24,
+        N1              = pw.coalesce(pw.right.N1, 0),
+        N24             = pw.left.N24,
+        pipeline_latency_ms = pw.coalesce(pw.right.pipeline_latency_ms, 0.0),
     )
 
     macro_risk = macro_stats.select(
@@ -593,7 +600,8 @@ def build_pipeline():
         ticker = pw.this.ticker,
         company_name = pw.this.company_name,
         headline_sample = pw.this.headline_sample,
-        article_count = pw.this.article_count,
+        articles_last_hour = pw.this.N1,
+        articles_last_24h = pw.this.N24,
         source_count = pw.this.source_count,
         rolling_sentiment = pw.this.rolling_sentiment,
         velocity = pw.this.velocity,
@@ -601,18 +609,22 @@ def build_pipeline():
         risk_score = pw.this.risk_score,
         change_percent = pw.this.change_percent,
         stock_price = pw.this.stock_price,
-        processing_timestamp = get_current_timestamp_ms(pw.this.article_count),
+        pipeline_latency_ms = pw.this.pipeline_latency_ms,
+        processing_timestamp = get_current_timestamp_ms(pw.this.N24),
     )
 
     out_macro_trends = macro_risk.select(
         theme = pw.this.theme,
         headline_sample = pw.this.headline_sample,
-        article_count = pw.this.article_count,
+        articles_last_hour = pw.this.N1,
+        articles_last_24h = pw.this.N24,
         source_count = pw.this.source_count,
         rolling_sentiment = pw.this.rolling_sentiment,
         velocity = pw.this.velocity,
         confidence = pw.this.confidence,
-        processing_timestamp = get_current_timestamp_ms(pw.this.article_count),
+        risk_score = pw.this.risk_score,
+        pipeline_latency_ms = pw.this.pipeline_latency_ms,
+        processing_timestamp = get_current_timestamp_ms(pw.this.N24),
     )
 
     # Layer 3 - High Impact Events (high_impact_events.jsonl)

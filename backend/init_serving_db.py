@@ -68,7 +68,8 @@ def create_schema_and_triggers():
             ticker TEXT PRIMARY KEY,
             company_name TEXT,
             headline_sample TEXT,
-            article_count INT,
+            articles_last_hour INT,
+            articles_last_24h INT,
             source_count INT,
             rolling_sentiment FLOAT,
             velocity FLOAT,
@@ -76,6 +77,7 @@ def create_schema_and_triggers():
             risk_score FLOAT,
             change_percent FLOAT,
             stock_price FLOAT,
+            pipeline_latency_ms FLOAT,
             processing_timestamp BIGINT
         );
         """)
@@ -85,11 +87,13 @@ def create_schema_and_triggers():
         CREATE TABLE IF NOT EXISTS macro_trends (
             theme TEXT PRIMARY KEY,
             headline_sample TEXT,
-            article_count INT,
+            articles_last_hour INT,
+            articles_last_24h INT,
             source_count INT,
             rolling_sentiment FLOAT,
             velocity FLOAT,
             confidence FLOAT,
+            pipeline_latency_ms FLOAT,
             processing_timestamp BIGINT
         );
         """)
