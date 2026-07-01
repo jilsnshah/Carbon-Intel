@@ -198,8 +198,12 @@ def background_data_pusher():
             conn = db_client.get_connection()
             conn.set_isolation_level(psycopg2.extensions.ISOLATION_LEVEL_AUTOCOMMIT)
             curs = conn.cursor()
-            curs.execute("LISTEN table_update;")
-            logger.info("👂 Background pusher listening on table_update")
+            curs.execute("LISTEN enriched_news_updated;")
+            curs.execute("LISTEN company_risk_updated;")
+            curs.execute("LISTEN macro_trends_updated;")
+            curs.execute("LISTEN high_impact_events_updated;")
+            curs.execute("LISTEN projects_updated;")
+            logger.info("👂 Background pusher listening on individual table channels")
             break
         except Exception as e:
             logger.error(f"Waiting for DB... {e}")
@@ -215,7 +219,7 @@ def background_data_pusher():
                     notify = conn.notifies.pop(0)
                     payload = json.loads(notify.payload)
                     
-                    event_name = payload.get('event')
+                    event_name = notify.channel
                     data = payload.get('data')
                     
                     if event_name and data:
@@ -227,7 +231,11 @@ def background_data_pusher():
                 conn = db_client.get_connection()
                 conn.set_isolation_level(psycopg2.extensions.ISOLATION_LEVEL_AUTOCOMMIT)
                 curs = conn.cursor()
-                curs.execute("LISTEN table_update;")
+                curs.execute("LISTEN enriched_news_updated;")
+                curs.execute("LISTEN company_risk_updated;")
+                curs.execute("LISTEN macro_trends_updated;")
+                curs.execute("LISTEN high_impact_events_updated;")
+                curs.execute("LISTEN projects_updated;")
                 logger.info("👂 Background pusher reconnected")
             except:
                 pass

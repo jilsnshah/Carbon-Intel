@@ -293,7 +293,7 @@ def build_pipeline():
     # 2. EXTRACT FIELDS
     # ------------------------------------------------------------------
     finance = finance_raw.filter(pw.this.payload["after"].is_not_none()).select(
-        ticker         = pw.this.payload["after"]["ticker"].as_str(),
+        ticker         = pw.coalesce(pw.this.payload["after"]["ticker"].as_str(), ""),
         company_name   = pw.this.payload["after"]["company_name"].as_str(),
         stock_price    = pw.this.payload["after"]["stock_price"].as_float(),
         change_percent = pw.this.payload["after"]["change_percent"].as_float(),
@@ -303,7 +303,7 @@ def build_pipeline():
     )
 
     news = news_raw.filter(pw.this.payload["after"].is_not_none()).select(
-        news_id        = pw.this.payload["after"]["id"].as_str(),
+        news_id        = pw.coalesce(pw.this.payload["after"]["id"].as_str(), ""),
         title          = pw.this.payload["after"]["title"].as_str(),
         summary        = pw.this.payload["after"]["summary"].as_str(),
         published      = pw.this.payload["after"]["published"].as_str(),
@@ -314,11 +314,11 @@ def build_pipeline():
                              pw.this.payload["after"]["ticker"].as_str(), ""
                          ),
         sentiment_score = pw.this.payload["after"]["sentiment_score"].as_float(),
-        inserted_at    = pw.this.payload["after"]["inserted_at"].as_int(),
+        inserted_at    = pw.coalesce(pw.this.payload["after"]["inserted_at"].as_int(), 0),
     )
 
     verra = verra_raw.filter(pw.this.payload["after"].is_not_none()).select(
-        project_id     = pw.this.payload["after"]["project_id"].as_str(),
+        project_id     = pw.coalesce(pw.this.payload["after"]["project_id"].as_str(), ""),
         project_name   = pw.this.payload["after"]["project_name"].as_str(),
         country        = pw.this.payload["after"]["country"].as_str(),
         vintage        = pw.this.payload["after"]["vintage"].as_int(),
@@ -617,6 +617,7 @@ def build_pipeline():
 
     # Layer 3 - High Impact Events (high_impact_events.jsonl)
     out_high_impact_company = high_impact_company.select(
+        event_id = pw.cast(str, pw.this.classification) + "_" + pw.this.ticker + "_" + pw.cast(str, ""),
         event_type = pw.this.event_type,
         classification = pw.this.classification,
         ticker = pw.this.ticker,
@@ -633,6 +634,7 @@ def build_pipeline():
     )
 
     out_high_impact_macro = high_impact_macro.select(
+        event_id = pw.cast(str, pw.this.classification) + "_" + pw.cast(str, "") + "_" + pw.this.theme,
         event_type = pw.this.event_type,
         classification = pw.this.classification,
         ticker = pw.cast(str, ""),
@@ -654,14 +656,56 @@ def build_pipeline():
     )
 
     # Writers
-    pw.io.jsonlines.write(out_enriched_news, "./output/enriched_news.jsonl")
-    pw.io.jsonlines.write(out_company_risk, "./output/company_risk.jsonl")
-    pw.io.jsonlines.write(out_macro_trends, "./output/macro_trends.jsonl")
-    pw.io.jsonlines.write(out_high_impact_events, "./output/high_impact_events.jsonl")
-    pw.io.jsonlines.write(verra, "./output/projects.jsonl")
+    postgres_settings = {
+        "host": "postgres",
+        "port": "5432",
+        "user": "carbon",
+        "password": "carbonpw",
+        "dbname": "carbon_serving"
+    }
+
+    pw.io.postgres.write(
+        out_enriched_news.filter(pw.this.news_id.is_not_none()),
+        postgres_settings=postgres_settings,
+        table_name="enriched_news",
+        output_table_type="snapshot",
+        primary_key=[out_enriched_news.news_id]
+    )
+    
+    pw.io.postgres.write(
+        out_company_risk.filter(pw.this.ticker.is_not_none()),
+        postgres_settings=postgres_settings,
+        table_name="company_risk",
+        output_table_type="snapshot",
+        primary_key=[out_company_risk.ticker]
+    )
+    
+    pw.io.postgres.write(
+        out_macro_trends.filter(pw.this.theme.is_not_none()),
+        postgres_settings=postgres_settings,
+        table_name="macro_trends",
+        output_table_type="snapshot",
+        primary_key=[out_macro_trends.theme]
+    )
+    
+    pw.io.postgres.write(
+        out_high_impact_events.filter(pw.this.event_id.is_not_none()),
+        postgres_settings=postgres_settings,
+        table_name="high_impact_events",
+        output_table_type="snapshot",
+        primary_key=[out_high_impact_events.event_id]
+    )
+    
+    pw.io.postgres.write(
+        verra.filter(pw.this.project_id.is_not_none()),
+        postgres_settings=postgres_settings,
+        table_name="projects",
+        output_table_type="snapshot",
+        primary_key=[verra.project_id]
+    )
 
     print("✅ Market Intelligence Pipeline ready.")
-    print(f"   Outputs: enriched_news.jsonl, company_risk.jsonl, macro_trends.jsonl, high_impact_events.jsonl, projects.jsonl")
+    print(f"   Outputs: PostgreSQL (carbon_serving) -> enriched_news, company_risk, macro_trends, high_impact_events, projects")
 
     return (
         out_enriched_news, out_company_risk, out_macro_trends, out_high_impact_events, verra

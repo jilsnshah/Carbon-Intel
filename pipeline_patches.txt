@@ -1,0 +1,1098 @@
+========================================
+{
+  "Description": "Add scraped_at to Pathway pipeline and calculate latency.",
+  "Instruction": "Extract scraped_at from Debezium payload and calculate latency metric.",
+  "ReplacementChunks": [
+    {
+      "AllowMultiple": false,
+      "EndLine": 95,
+      "ReplacementContent": "        volume=pw.this.payload[\"after\"][\"volume\"].as_int(),\n        change_percent=pw.this.payload[\"after\"][\"change_percent\"].as_float(),\n        timestamp=pw.this.payload[\"after\"][\"timestamp\"].as_int(),\n        scraped_at=pw.this.payload[\"after\"][\"scraped_at\"].as_int(),\n    )",
+      "StartLine": 92,
+      "TargetContent": "        volume=pw.this.payload[\"after\"][\"volume\"].as_int(),\n        change_percent=pw.this.payload[\"after\"][\"change_percent\"].as_float(),\n        timestamp=pw.this.payload[\"after\"][\"timestamp\"].as_int(),\n    )"
+    },
+    {
+      "AllowMultiple": false,
+      "EndLine": 105,
+      "ReplacementContent": "        published=pw.this.payload[\"after\"][\"published\"].as_str(),\n        source=pw.this.payload[\"after\"][\"source\"].as_str(),\n        sentiment=pw.this.payload[\"after\"][\"sentiment\"].as_str(),\n        scraped_at=pw.this.payload[\"after\"][\"scraped_at\"].as_int(),\n    )",
+      "StartLine": 102,
+      "TargetContent": "        published=pw.this.payload[\"after\"][\"published\"].as_str(),\n        source=pw.this.payload[\"after\"][\"source\"].as_str(),\n        sentiment=pw.this.payload[\"after\"][\"sentiment\"].as_str(),\n    )"
+    },
+    {
+      "AllowMultiple": false,
+      "EndLine": 113,
+      "ReplacementContent": "    # Write outputs directly without complex joins\n    pw.io.jsonlines.write(verra, \"./output/projects.jsonl\")\n    pw.io.jsonlines.write(finance, \"./output/finance.jsonl\")\n    pw.io.jsonlines.write(news, \"./output/news.jsonl\")\n\n    # Add Telemetry Table\n    import time\n    \n    # Calculate Latency: Current Time (in ms) - scraped_at\n    # Since Pathway doesn't have a direct current_time() in row operations easily, we use Python's time \n    # but Pathway provides pw.this.scraped_at which we can use in UDFs.\n    @pw.udf\n    def calculate_latency(scraped_at: int) -> int:\n        if not scraped_at:\n            return 0\n        current_time_ms = int(time.time() * 1000)\n        return max(0, current_time_ms - scraped_at)\n\n    finance_telemetry = finance.select(\n        type=pw.cast(str, \"finance\"),\n        latency_ms=calculate_latency(pw.this.scraped_at),\n        processing_time=pw.cast(int, time.time() * 1000)\n    )\n    \n    news_telemetry = news.select(\n        type=pw.cast(str, \"news\"),\n        latency_ms=calculate_latency(pw.this.scraped_at),\n        processing_time=pw.cast(int, time.time() * 1000)\n    )\n\n    telemetry = finance_telemetry.concat(news_telemetry)\n    pw.io.jsonlines.write(telemetry, \"./output/telemetry.jsonl\")\n\n    print(\"\u2705 Pathway pipeline ready with output connectors and telemetry.\")\n    return verra, finance, news, telemetry",
+      "StartLine": 107,
+      "TargetContent": "    # Write outputs directly without complex joins\n    pw.io.jsonlines.write(verra, \"./output/projects.jsonl\")\n    pw.io.jsonlines.write(finance, \"./output/finance.jsonl\")\n    pw.io.jsonlines.write(news, \"./output/news.jsonl\")\n\n    print(\"\u2705 Pathway pipeline ready with output connectors.\")\n    return verra, finance, news"
+    }
+  ],
+  "TargetFile": "/Users/jils/Projects/final_team58/backend/carbon-intelligence/server/pipeline.py",
+  "toolAction": "Updating pipeline.py",
+  "toolSummary": "Update pipeline.py"
+}
+========================================
+{
+  "Description": "Fix Pathway TypeError for float | None comparison.",
+  "Instruction": "Use pw.this.change_percent.fillna(0.0) or handle None values before comparison.",
+  "ReplacementChunks": [
+    {
+      "AllowMultiple": false,
+      "EndLine": 81,
+      "ReplacementContent": "    # B. Correlated Market Shocks (Cross-Stream Analysis)\n    # Filter for companies whose stock drops > 1% (handling None values)\n    dropping_stocks = finance.filter(pw.this.change_percent.is_not_none()).filter(pw.this.change_percent < -1.0)\n    ",
+      "StartLine": 79,
+      "TargetContent": "    # B. Correlated Market Shocks (Cross-Stream Analysis)\n    # Filter for companies whose stock drops > 1%\n    dropping_stocks = finance.filter(pw.this.change_percent < -1.0)"
+    }
+  ],
+  "TargetFile": "/Users/jils/Projects/final_team58/backend/carbon-intelligence/server/pipeline.py",
+  "toolAction": "Fix pipeline.py",
+  "toolSummary": "Fix pipeline.py"
+}
+========================================
+{
+  "Description": "Fix Pathway TypeError for str | None concatenation.",
+  "Instruction": "Use fillna('Unknown') for company_name when generating market alert messages.",
+  "ReplacementChunks": [
+    {
+      "AllowMultiple": false,
+      "EndLine": 85,
+      "ReplacementContent": "    market_alerts = dropping_stocks.select(\n        alert_type=pw.cast(str, \"PRICE_DROP\"),\n        ticker=pw.this.ticker,\n        message=pw.this.company_name.fillna(pw.this.ticker) + \" is experiencing a significant drop (\" + pw.cast(str, pw.this.change_percent) + \"%) and negative sentiment.\",\n        timestamp=pw.this.scraped_at\n    )",
+      "StartLine": 80,
+      "TargetContent": "    \n    market_alerts = dropping_stocks.select(\n        alert_type=pw.cast(str, \"PRICE_DROP\"),\n        ticker=pw.this.ticker,\n        message=pw.this.company_name + \" is experiencing a significant drop (\" + pw.cast(str, pw.this.change_percent) + \"%) and negative sentiment.\",\n        timestamp=pw.this.scraped_at\n    )"
+    }
+  ],
+  "TargetFile": "/Users/jils/Projects/final_team58/backend/carbon-intelligence/server/pipeline.py",
+  "toolAction": "Fix string concat",
+  "toolSummary": "Fix string concat in pipeline.py"
+}
+========================================
+{
+  "Description": "Use pw.coalesce to handle None in company_name.",
+  "Instruction": "Replace pw.this.company_name.fillna('Unknown') with pw.coalesce(pw.this.company_name, 'Unknown')",
+  "ReplacementChunks": [
+    {
+      "AllowMultiple": false,
+      "EndLine": 85,
+      "ReplacementContent": "        message=pw.coalesce(pw.this.company_name, \"Unknown\") + \" is experiencing a significant drop (\" + pw.cast(str, pw.this.change_percent) + \"%). Monitoring live news feed.\",",
+      "StartLine": 85,
+      "TargetContent": "        message=pw.this.company_name.fillna(\"Unknown\") + \" is experiencing a significant drop (\" + pw.cast(str, pw.this.change_percent) + \"%). Monitoring live news feed.\","
+    }
+  ],
+  "TargetFile": "/Users/jils/Projects/final_team58/backend/carbon-intelligence/server/pipeline.py",
+  "toolAction": "Fix string concat",
+  "toolSummary": "Use pw.coalesce"
+}
+========================================
+{
+  "Description": "Removed dictionary-based theme classification entirely. Embeddings are now the sole theme classifier. Lowered threshold from 0.45 \u2192 0.20 based on verification results. Cached the SentenceTransformer model at startup to avoid re-loading per article. This eliminates the 'war' in 'warning' substring false positive risk entirely.",
+  "Instruction": "Remove dictionary classification, make embedding-only, lower threshold, cache model.",
+  "ReplacementChunks": [
+    {
+      "AllowMultiple": false,
+      "EndLine": 42,
+      "ReplacementContent": "COMPANIES: dict       = _load_json(\"companies.json\")\n# themes.json is kept as documentation only \u2014 classification uses embeddings exclusively\nTHEME_DESCS: dict     = _load_json(\"theme_descriptions.json\")",
+      "StartLine": 40,
+      "TargetContent": "COMPANIES: dict       = _load_json(\"companies.json\")\nTHEMES: dict          = _load_json(\"themes.json\")\nTHEME_DESCS: dict     = _load_json(\"theme_descriptions.json\")"
+    },
+    {
+      "AllowMultiple": false,
+      "EndLine": 58,
+      "ReplacementContent": "SIM_THRESHOLD   = RISK_CONFIG.get(\"embedding\", {}).get(\"similarity_threshold\", 0.20)",
+      "StartLine": 58,
+      "TargetContent": "SIM_THRESHOLD   = RISK_CONFIG.get(\"embedding\", {}).get(\"similarity_threshold\", 0.45)"
+    },
+    {
+      "AllowMultiple": false,
+      "EndLine": 146,
+      "ReplacementContent": "# ---------------------------------------------------------------------------\n# Theme Classifier \u2014 Embedding-Only Architecture\n# ---------------------------------------------------------------------------\n# Why NOT dictionary matching:\n#   - Substring collisions: \"war\" matches inside \"warning\", \"carbon\" inside\n#     \"carbonara\". Every false positive erodes credibility.\n#   - Embeddings understand SEMANTICS: \"EV chargers\" \u2192 Renewable Energy without\n#     needing an explicit keyword entry.\n#   - all-MiniLM-L6-v2 is 80MB and ~5ms per inference on CPU. For a pipeline\n#     processing articles every 10s, this latency is irrelevant.\n#\n# The model and theme embeddings are loaded ONCE at startup and cached globally.\n# ---------------------------------------------------------------------------\n_theme_embeddings = None\n_embed_model = None\n\ndef _init_theme_classifier():\n    \"\"\"\n    Initialize the embedding model and precompute theme vectors at startup.\n    Called once; all subsequent classify calls reuse the cached state.\n    \"\"\"\n    global _theme_embeddings, _embed_model\n    if _embed_model is not None:\n        return\n\n    try:\n        from sentence_transformers import SentenceTransformer\n        print(f\"\ud83e\udd16 Loading embedding model '{EMB_MODEL}' for theme classification...\")\n        _embed_model = SentenceTransformer(EMB_MODEL)\n        _theme_embeddings = {}\n        for theme, description in THEME_DESCS.items():\n            _theme_embeddings[theme] = _embed_model.encode(description, normalize_embeddings=True)\n        print(f\"\u2705 Theme embeddings ready for {len(_theme_embeddings)} themes.\")\n    except ImportError:\n        print(\"\u26a0\ufe0f  sentence-transformers not installed. All macro articles will be 'General'.\")\n        _embed_model = None\n        _theme_embeddings = {}\n    except Exception as e:\n        print(f\"\u26a0\ufe0f  Failed to init theme classifier: {e}\")\n        _embed_model = None\n        _theme_embeddings = {}\n\ndef _classify_theme(text: str):\n    \"\"\"\n    Embedding-only theme classifier.\n    Returns (best_theme, similarity_score).\n    Falls back to 'General' if sim < SIM_THRESHOLD or model unavailable.\n    \"\"\"\n    import numpy as np\n    if not _embed_model or not _theme_embeddings:\n        return \"General\", 0.0\n\n    query_vec = _embed_model.encode(text, normalize_embeddings=True)\n\n    best_theme, best_sim = \"General\", 0.0\n    for theme, theme_vec in _theme_embeddings.items():\n        sim = float(np.dot(query_vec, theme_vec))\n        if sim > best_sim:\n            best_sim = sim\n            best_theme = theme\n\n    if best_sim >= SIM_THRESHOLD:\n        return best_theme, round(best_sim, 4)\n    return \"General\", round(best_sim, 4)",
+      "StartLine": 64,
+      "TargetContent": "# ---------------------------------------------------------------------------\n# Theme Embeddings \u2014 Generated ONCE at pipeline startup using verbose descriptions\n# ---------------------------------------------------------------------------\n_theme_embeddings: dict | None = None\n\ndef _get_theme_embeddings() -> dict:\n    \"\"\"\n    Lazily compute theme embeddings from theme_descriptions.json at startup.\n    Uses sentence-transformers (all-MiniLM-L6-v2) \u2014 fast, small, production-grade.\n    Returns {theme_name: np.ndarray} mapping.\n    \"\"\"\n    global _theme_embeddings\n    if _theme_embeddings is not None:\n        return _theme_embeddings\n\n    try:\n        from sentence_transformers import SentenceTransformer\n        import numpy as np\n        print(f\"\ud83e\udd16 Loading embedding model '{EMB_MODEL}' for theme classification...\")\n        model = SentenceTransformer(EMB_MODEL)\n        _theme_embeddings = {}\n        for theme, description in THEME_DESCS.items():\n            _theme_embeddings[theme] = model.encode(description, normalize_embeddings=True)\n        print(f\"\u2705 Theme embeddings ready for {len(_theme_embeddings)} themes.\")\n        return _theme_embeddings\n    except ImportError:\n        print(\"\u26a0\ufe0f  sentence-transformers not installed. Embedding fallback disabled.\")\n        _theme_embeddings = {}\n        return _theme_embeddings\n    except Exception as e:\n        print(f\"\u26a0\ufe0f  Failed to generate theme embeddings: {e}\")\n        _theme_embeddings = {}\n        return _theme_embeddings\n\n# ---------------------------------------------------------------------------\n# Theme Dictionary Classification (fast, O(keywords) per article)\n# ---------------------------------------------------------------------------\ndef _classify_theme_dictionary(text: str) -> str | None:\n    \"\"\"\n    Stage 2 of the 3-stage macro classifier.\n    Returns theme name if any keyword matches, else None.\n    \"\"\"\n    text_lower = text.lower()\n    for theme, keywords in THEMES.items():\n        if any(kw in text_lower for kw in keywords):\n            return theme\n    return None\n\ndef _classify_theme_embedding(text: str) -> tuple[str, float]:\n    \"\"\"\n    Stage 3: ML fallback using cosine similarity against theme embeddings.\n    Returns (theme_or_General, similarity_score).\n    \"\"\"\n    embeddings = _get_theme_embeddings()\n    if not embeddings:\n        return \"General\", 0.0\n\n    try:\n        from sentence_transformers import SentenceTransformer\n        import numpy as np\n        model = SentenceTransformer(EMB_MODEL)\n        query_vec = model.encode(text, normalize_embeddings=True)\n\n        best_theme, best_sim = \"General\", 0.0\n        for theme, theme_vec in embeddings.items():\n            sim = float(np.dot(query_vec, theme_vec))\n            if sim > best_sim:\n                best_sim = sim\n                best_theme = theme\n\n        if best_sim >= SIM_THRESHOLD:\n            return best_theme, round(best_sim, 4)\n        return \"General\", round(best_sim, 4)\n    except Exception as e:\n        print(f\"\u26a0\ufe0f  Embedding classification error: {e}\")\n        return \"General\", 0.0"
+    },
+    {
+      "AllowMultiple": false,
+      "EndLine": 214,
+      "ReplacementContent": "@pw.udf\ndef classify_macro_theme(title: str, summary: str) -> str:\n    \"\"\"\n    Embedding-only macro theme classifier.\n    Uses cosine similarity against precomputed theme description vectors.\n    Returns the best matching theme or 'General' if below threshold.\n    \"\"\"\n    text = f\"{title} {summary}\"\n    theme, _sim = _classify_theme(text)\n    return theme",
+      "StartLine": 197,
+      "TargetContent": "@pw.udf\ndef classify_macro_theme(title: str, summary: str) -> str:\n    \"\"\"\n    3-stage macro theme classifier running inside the Pathway stream:\n    Stage 1: Dictionary keyword match (fast, deterministic)\n    Stage 2: ML embedding fallback (only when dictionary fails)\n    Stage 3: Default to 'General'\n    \"\"\"\n    text = f\"{title} {summary}\"\n\n    # Stage 1: Dictionary\n    theme = _classify_theme_dictionary(text)\n    if theme:\n        return theme\n\n    # Stage 2: ML embedding fallback\n    theme, _sim = _classify_theme_embedding(text)\n    return theme"
+    }
+  ],
+  "TargetFile": "/Users/jils/Projects/final_team58/backend/carbon-intelligence/server/pipeline.py",
+  "toolAction": "Refactor to embedding-only classifier",
+  "toolSummary": "Remove dict classifier, embedding only"
+}
+========================================
+{
+  "Description": "Implement independent rolling sentiment and velocity tracking for the company and macro streams in the Pathway pipeline using stateful UDFs (without coupling to narratives).",
+  "Instruction": "Refactor pipeline to use true rolling sentiment (bounded 1hr history per key) and valid velocity (articles_last_hour) instead of full stream averages.",
+  "ReplacementChunks": [
+    {
+      "AllowMultiple": false,
+      "EndLine": 291,
+      "ReplacementContent": "assign_story_id = pw.udf(NarrativeTracker())\n\n# ---------------------------------------------------------------------------\n# Rolling Analytics\n# ---------------------------------------------------------------------------\nimport collections\n\nclass RollingAnalyticsTracker:\n    def __init__(self, window_seconds: float = 3600.0):\n        self.window_seconds = window_seconds\n        self.history = collections.defaultdict(collections.deque)\n        \n    def __call__(self, key: str, sentiment: float, ts_str: str) -> str:\n        if not key:\n            return \"0,0.0\"\n        try:\n            ts = datetime.fromisoformat(ts_str.replace(\"Z\", \"+00:00\")).timestamp()\n        except Exception:\n            ts = time.time()\n            \n        q = self.history[key]\n        q.append((ts, sentiment))\n        \n        cutoff = ts - self.window_seconds\n        while q and q[0][0] < cutoff:\n            q.popleft()\n            \n        count = len(q)\n        avg_sent = sum(s for _, s in q) / count if count > 0 else 0.0\n        return f\"{count},{round(avg_sent, 4)}\"\n\ntrack_company_stats = pw.udf(RollingAnalyticsTracker(3600.0))\ntrack_macro_stats = pw.udf(RollingAnalyticsTracker(3600.0))\n\n@pw.udf\ndef decode_articles_last_hour(s: str) -> int:\n    try: return int(s.split(',')[0])\n    except: return 0\n\n@pw.udf\ndef decode_rolling_sentiment(s: str) -> float:\n    try: return float(s.split(',')[1])\n    except: return 0.0\n\n# ---------------------------------------------------------------------------\n# Kafka Config\n# ---------------------------------------------------------------------------",
+      "StartLine": 287,
+      "TargetContent": "assign_story_id = pw.udf(NarrativeTracker())\n\n# ---------------------------------------------------------------------------\n# Kafka Config\n# ---------------------------------------------------------------------------"
+    },
+    {
+      "AllowMultiple": false,
+      "EndLine": 442,
+      "ReplacementContent": "    company_enriched = company_news.select(\n        *pw.this,\n        pipeline_latency_ms = compute_latency_ms(pw.this.inserted_at),\n        rolling_stats_str   = track_company_stats(pw.this.ticker, pw.this.sentiment_score, pw.this.inserted_at),\n    )\n\n    # 4b. Per-Ticker Rolling Aggregates (groupby ticker)\n    company_stats = company_enriched.groupby(pw.this.ticker).reduce(\n        ticker          = pw.this.ticker,\n        latest_rolling  = pw.reducers.latest(pw.this.rolling_stats_str),\n        source_count    = pw.reducers.count(),        # approximation; true dedup needs Set reducer\n        headline_sample = pw.reducers.latest(pw.this.title),\n    )\n\n    # 4c. Join with live stock price for market confirmation\n    company_with_price = company_stats.join_left(\n        finance,\n        pw.left.ticker == pw.right.ticker,\n    ).select(\n        ticker            = pw.left.ticker,\n        articles_last_hour = decode_articles_last_hour(pw.left.latest_rolling),\n        rolling_sentiment  = decode_rolling_sentiment(pw.left.latest_rolling),\n        source_count      = pw.left.source_count,\n        change_percent    = pw.coalesce(pw.right.change_percent, 0.0),\n        stock_price       = pw.coalesce(pw.right.stock_price, 0.0),\n        company_name      = pw.coalesce(pw.right.company_name, \"\"),\n        headline_sample   = pw.left.headline_sample,\n    )\n\n    # 4d. Media Velocity (normalized article count surge proxy)\n    @pw.udf\n    def compute_velocity(articles_last_hour: int) -> float:\n        baseline = 2.0\n        raw_velocity = articles_last_hour / baseline\n        return round(min(3.0, raw_velocity) / 3.0, 4)   # normalize to [0, 1]\n\n    company_risk = company_with_price.select(\n        *pw.this,\n        velocity = compute_velocity(pw.this.articles_last_hour),\n    ).select(\n        *pw.this,\n        article_count = pw.this.articles_last_hour, # backward compatibility\n        risk_score = compute_risk(\n            pw.this.rolling_sentiment,\n            pw.this.velocity,\n            pw.this.change_percent,\n        ),\n        confidence = compute_confidence(\n            pw.this.articles_last_hour,\n            pw.this.source_count,\n            pw.cast(float, 1.0),   # agreement = 1.0 for company stream (ticker is known)\n        ),\n    )",
+      "StartLine": 388,
+      "TargetContent": "    company_enriched = company_news.select(\n        *pw.this,\n        pipeline_latency_ms = compute_latency_ms(pw.this.inserted_at),\n    )\n\n    # 4b. Per-Ticker Rolling Aggregates (groupby ticker)\n    company_stats = company_enriched.groupby(pw.this.ticker).reduce(\n        ticker          = pw.this.ticker,\n        article_count   = pw.reducers.count(),\n        source_count    = pw.reducers.count(),        # approximation; true dedup needs Set reducer\n        avg_sentiment   = pw.reducers.avg(pw.this.sentiment_score),\n        headline_sample = pw.reducers.latest(pw.this.title),\n    )\n\n    # 4c. Join with live stock price for market confirmation\n    company_with_price = company_stats.join_left(\n        finance,\n        pw.left.ticker == pw.right.ticker,\n    ).select(\n        ticker          = pw.left.ticker,\n        article_count   = pw.left.article_count,\n        source_count    = pw.left.source_count,\n        rolling_sentiment = pw.coalesce(pw.left.avg_sentiment, 0.0),\n        change_percent  = pw.coalesce(pw.right.change_percent, 0.0),\n        stock_price     = pw.coalesce(pw.right.stock_price, 0.0),\n        company_name    = pw.coalesce(pw.right.company_name, \"\"),\n        headline_sample = pw.left.headline_sample,\n    )\n\n    # 4d. Media Velocity (normalized article count surge proxy)\n    # In a full production system this would use pw.temporal.sliding_window.\n    # Here we use a deterministic formula: velocity = article_count / expected_baseline\n    # where baseline = 2 articles/window (configurable)\n    @pw.udf\n    def compute_velocity(article_count: int) -> float:\n        baseline = 2.0\n        raw_velocity = article_count / baseline\n        return round(min(3.0, raw_velocity) / 3.0, 4)   # normalize to [0, 1]\n\n    company_risk = company_with_price.select(\n        *pw.this,\n        velocity = compute_velocity(pw.this.article_count),\n    ).select(\n        *pw.this,\n        risk_score = compute_risk(\n            pw.this.rolling_sentiment,\n            pw.this.velocity,\n            pw.this.change_percent,\n        ),\n        confidence = compute_confidence(\n            pw.this.article_count,\n            pw.this.source_count,\n            pw.cast(float, 1.0),   # agreement = 1.0 for company stream (ticker is known)\n        ),\n    )"
+    },
+    {
+      "AllowMultiple": false,
+      "EndLine": 516,
+      "ReplacementContent": "    macro_enriched = macro_news.select(\n        *pw.this,\n        theme               = classify_macro_theme(pw.this.title, pw.this.summary),\n        pipeline_latency_ms = compute_latency_ms(pw.this.inserted_at),\n        rolling_stats_str   = track_macro_stats(pw.this.theme, pw.this.sentiment_score, pw.this.inserted_at),\n    )\n\n    # 5b. Per-Theme Rolling Aggregates\n    macro_stats = macro_enriched.groupby(pw.this.theme).reduce(\n        theme           = pw.this.theme,\n        latest_rolling  = pw.reducers.latest(pw.this.rolling_stats_str),\n        source_count    = pw.reducers.count(),\n        headline_sample = pw.reducers.latest(pw.this.title),\n    )\n\n    macro_risk = macro_stats.select(\n        *pw.this,\n        articles_last_hour = decode_articles_last_hour(pw.this.latest_rolling),\n        rolling_sentiment  = decode_rolling_sentiment(pw.this.latest_rolling),\n    ).select(\n        *pw.this,\n        velocity    = compute_velocity(pw.this.articles_last_hour),\n    ).select(\n        *pw.this,\n        article_count = pw.this.articles_last_hour, # backward compatibility\n        confidence  = compute_confidence(\n            pw.this.articles_last_hour,\n            pw.this.source_count,\n            pw.cast(float, 0.8),   # macro articles naturally have lower entity agreement\n        ),\n    )\n\n    # ------------------------------------------------------------------\n    # 6. HIGH-IMPACT EVENT DETECTION\n    # ------------------------------------------------------------------\n    high_impact_company = company_risk.filter(\n        (pw.this.risk_score   >= RISK_THRESHOLD) &\n        (pw.this.confidence   >= CONF_THRESHOLD)\n    ).select(\n        event_type        = pw.cast(str, \"HIGH_IMPACT\"),\n        ticker            = pw.this.ticker,\n        theme             = pw.cast(str, \"\"),\n        classification    = pw.cast(str, \"company\"),\n        risk_score        = pw.this.risk_score,\n        confidence        = pw.this.confidence,\n        rolling_sentiment = pw.this.rolling_sentiment,\n        velocity          = pw.this.velocity,\n        article_count     = pw.this.article_count,\n        source_count      = pw.this.source_count,\n        headline_sample   = pw.this.headline_sample,\n        change_percent    = pw.this.change_percent,\n    )\n\n    high_impact_macro = macro_risk.filter(\n        pw.this.confidence >= CONF_THRESHOLD\n    ).filter(\n        # Macro surge: high article velocity or strongly negative sentiment\n        (pw.this.velocity > 0.5) | (pw.this.rolling_sentiment < -0.3)\n    ).select(\n        event_type        = pw.cast(str, \"MACRO_SURGE\"),\n        ticker            = pw.cast(str, \"\"),\n        theme             = pw.this.theme,\n        classification    = pw.cast(str, \"macro\"),\n        risk_score        = pw.cast(float, 0.0),   # no price confirmation for macro\n        confidence        = pw.this.confidence,\n        rolling_sentiment = pw.this.rolling_sentiment,\n        velocity          = pw.this.velocity,\n        article_count     = pw.this.article_count,\n        source_count      = pw.this.source_count,\n        headline_sample   = pw.this.headline_sample,\n        change_percent    = pw.cast(float, 0.0),\n    )",
+      "StartLine": 449,
+      "TargetContent": "    macro_enriched = macro_news.select(\n        *pw.this,\n        theme               = classify_macro_theme(pw.this.title, pw.this.summary),\n        pipeline_latency_ms = compute_latency_ms(pw.this.inserted_at),\n    )\n\n    # 5b. Per-Theme Rolling Aggregates\n    macro_stats = macro_enriched.groupby(pw.this.theme).reduce(\n        theme           = pw.this.theme,\n        article_count   = pw.reducers.count(),\n        source_count    = pw.reducers.count(),\n        avg_sentiment   = pw.reducers.avg(pw.this.sentiment_score),\n        headline_sample = pw.reducers.latest(pw.this.title),\n    )\n\n    macro_risk = macro_stats.select(\n        *pw.this,\n        velocity    = compute_velocity(pw.this.article_count),\n        rolling_sentiment = pw.this.avg_sentiment,\n    ).select(\n        *pw.this,\n        confidence  = compute_confidence(\n            pw.this.article_count,\n            pw.this.source_count,\n            pw.cast(float, 0.8),   # macro articles naturally have lower entity agreement\n        ),\n    )\n\n    # ------------------------------------------------------------------\n    # 6. HIGH-IMPACT EVENT DETECTION\n    # ------------------------------------------------------------------\n    high_impact_company = company_risk.filter(\n        (pw.this.risk_score   >= RISK_THRESHOLD) &\n        (pw.this.confidence   >= CONF_THRESHOLD)\n    ).select(\n        event_type        = pw.cast(str, \"HIGH_IMPACT\"),\n        ticker            = pw.this.ticker,\n        theme             = pw.cast(str, \"\"),\n        classification    = pw.cast(str, \"company\"),\n        risk_score        = pw.this.risk_score,\n        confidence        = pw.this.confidence,\n        rolling_sentiment = pw.this.rolling_sentiment,\n        velocity          = pw.this.velocity,\n        article_count     = pw.this.article_count,\n        source_count      = pw.this.source_count,\n        headline_sample   = pw.this.headline_sample,\n        change_percent    = pw.this.change_percent,\n    )\n\n    high_impact_macro = macro_risk.filter(\n        pw.this.confidence >= CONF_THRESHOLD\n    ).filter(\n        # Macro surge: high article velocity or strongly negative sentiment\n        (pw.this.velocity > 0.5) | (pw.this.avg_sentiment < -0.3)\n    ).select(\n        event_type        = pw.cast(str, \"MACRO_SURGE\"),\n        ticker            = pw.cast(str, \"\"),\n        theme             = pw.this.theme,\n        classification    = pw.cast(str, \"macro\"),\n        risk_score        = pw.cast(float, 0.0),   # no price confirmation for macro\n        confidence        = pw.this.confidence,\n        rolling_sentiment = pw.this.avg_sentiment,\n        velocity          = pw.this.velocity,\n        article_count     = pw.this.article_count,\n        source_count      = pw.this.source_count,\n        headline_sample   = pw.this.headline_sample,\n        change_percent    = pw.cast(float, 0.0),\n    )"
+    }
+  ],
+  "TargetFile": "/Users/jils/Projects/final_team58/backend/carbon-intelligence/server/pipeline.py",
+  "TargetLintErrorIds": [],
+  "toolAction": "Modify pipeline logic",
+  "toolSummary": "Update Rolling Analytics in Pipeline"
+}
+========================================
+{
+  "Description": "Update pipeline.py to output both company and macro enriched news",
+  "Instruction": "Modify pipeline.py to combine company and macro enriched news before writing to enriched_news.jsonl",
+  "ReplacementChunks": [
+    {
+      "AllowMultiple": false,
+      "EndLine": 434,
+      "ReplacementContent": "    company_enriched = company_news.select(\n        *pw.this,\n        theme               = pw.cast(str, \"\"),\n        pipeline_latency_ms = compute_latency_ms(pw.this.inserted_at),\n        rolling_stats_str   = track_company_stats(pw.this.ticker, pw.this.sentiment_score, pw.this.inserted_at),\n    )",
+      "StartLine": 430,
+      "TargetContent": "    company_enriched = company_news.select(\n        *pw.this,\n        pipeline_latency_ms = compute_latency_ms(pw.this.inserted_at),\n        rolling_stats_str   = track_company_stats(pw.this.ticker, pw.this.sentiment_score, pw.this.inserted_at),\n    )"
+    },
+    {
+      "AllowMultiple": false,
+      "EndLine": 572,
+      "ReplacementContent": "    all_enriched_news = company_enriched.concat(macro_enriched)\n    pw.io.jsonlines.write(all_enriched_news, \"./output/enriched_news.jsonl\")",
+      "StartLine": 572,
+      "TargetContent": "    pw.io.jsonlines.write(company_enriched,  \"./output/enriched_news.jsonl\")"
+    }
+  ],
+  "TargetFile": "/Users/jils/Projects/final_team58/backend/carbon-intelligence/server/pipeline.py",
+  "toolAction": "Update pipeline.py for combined output",
+  "toolSummary": "Update pipeline.py"
+}
+========================================
+{
+  "Description": "Update compute_velocity for macro",
+  "Instruction": "Add compute_macro_velocity and use it for macro_risk",
+  "ReplacementChunks": [
+    {
+      "AllowMultiple": false,
+      "EndLine": 526,
+      "ReplacementContent": "    @pw.udf\n    def compute_macro_velocity(articles_last_hour: int) -> float:\n        baseline = 20.0\n        raw_velocity = articles_last_hour / baseline\n        return round(min(3.0, raw_velocity) / 3.0, 4)\n\n    macro_risk = macro_stats.select(\n        *pw.this,\n        articles_last_hour = decode_articles_last_hour(pw.this.latest_rolling),\n        rolling_sentiment  = decode_rolling_sentiment(pw.this.latest_rolling),\n    ).select(\n        *pw.this,\n        velocity    = compute_macro_velocity(pw.this.articles_last_hour),\n    ).select(",
+      "StartLine": 519,
+      "TargetContent": "    macro_risk = macro_stats.select(\n        *pw.this,\n        articles_last_hour = decode_articles_last_hour(pw.this.latest_rolling),\n        rolling_sentiment  = decode_rolling_sentiment(pw.this.latest_rolling),\n    ).select(\n        *pw.this,\n        velocity    = compute_velocity(pw.this.articles_last_hour),\n    ).select("
+    }
+  ],
+  "TargetFile": "/Users/jils/Projects/final_team58/backend/carbon-intelligence/server/pipeline.py",
+  "toolAction": "Update pipeline.py macro velocity",
+  "toolSummary": "Update pipeline.py"
+}
+========================================
+{
+  "Description": "Replace velocity calculation in pipeline.py",
+  "Instruction": "Implement the new RollingAnalyticsTracker logic and remove old compute_velocity.",
+  "ReplacementChunks": [
+    {
+      "AllowMultiple": false,
+      "EndLine": 329,
+      "ReplacementContent": "class RollingAnalyticsTracker:\n    def __init__(self):\n        self.history = collections.defaultdict(collections.deque)\n        \n    def __call__(self, key: str, sentiment: float, ts_str: str) -> str:\n        if not key:\n            return \"0,0.0,0,0.0,0.0\"\n        try:\n            ts = datetime.fromisoformat(ts_str.replace(\"Z\", \"+00:00\")).timestamp()\n        except Exception:\n            ts = time.time()\n            \n        q = self.history[key]\n        q.append((ts, sentiment))\n        \n        # Prune older than 24 hours\n        cutoff_24h = ts - 86400.0\n        while q and q[0][0] < cutoff_24h:\n            q.popleft()\n            \n        cutoff_1h = ts - 3600.0\n        \n        # A_24h\n        a_24h = len(q)\n        \n        # A_1h and 1h rolling sentiment\n        a_1h = 0\n        sum_sent = 0.0\n        for item_ts, item_sent in q:\n            if item_ts >= cutoff_1h:\n                a_1h += 1\n                sum_sent += item_sent\n                \n        avg_sent_1h = (sum_sent / a_1h) if a_1h > 0 else 0.0\n        \n        # Velocity Math\n        expected_hourly = a_24h / 24.0\n        r = a_1h / max(1.0, expected_hourly)\n        normalized_velocity = r / (1.0 + r)\n        \n        return f\"{a_1h},{round(avg_sent_1h, 4)},{a_24h},{round(expected_hourly, 4)},{round(normalized_velocity, 4)}\"\n\ntrack_company_stats = pw.udf(RollingAnalyticsTracker())\ntrack_macro_stats = pw.udf(RollingAnalyticsTracker())\n\n@pw.udf\ndef decode_articles_last_hour(s: str) -> int:\n    try: return int(s.split(',')[0])\n    except: return 0\n\n@pw.udf\ndef decode_rolling_sentiment(s: str) -> float:\n    try: return float(s.split(',')[1])\n    except: return 0.0\n\n@pw.udf\ndef decode_articles_last_24h(s: str) -> int:\n    try: return int(s.split(',')[2])\n    except: return 0\n\n@pw.udf\ndef decode_expected_hourly_rate(s: str) -> float:\n    try: return float(s.split(',')[3])\n    except: return 0.0\n\n@pw.udf\ndef decode_normalized_velocity(s: str) -> float:\n    try: return float(s.split(',')[4])\n    except: return 0.0",
+      "StartLine": 294,
+      "TargetContent": "class RollingAnalyticsTracker:\n    def __init__(self, window_seconds: float = 3600.0):\n        self.window_seconds = window_seconds\n        self.history = collections.defaultdict(collections.deque)\n        \n    def __call__(self, key: str, sentiment: float, ts_str: str) -> str:\n        if not key:\n            return \"0,0.0\"\n        try:\n            ts = datetime.fromisoformat(ts_str.replace(\"Z\", \"+00:00\")).timestamp()\n        except Exception:\n            ts = time.time()\n            \n        q = self.history[key]\n        q.append((ts, sentiment))\n        \n        cutoff = ts - self.window_seconds\n        while q and q[0][0] < cutoff:\n            q.popleft()\n            \n        count = len(q)\n        avg_sent = sum(s for _, s in q) / count if count > 0 else 0.0\n        return f\"{count},{round(avg_sent, 4)}\"\n\ntrack_company_stats = pw.udf(RollingAnalyticsTracker(3600.0))\ntrack_macro_stats = pw.udf(RollingAnalyticsTracker(3600.0))\n\n@pw.udf\ndef decode_articles_last_hour(s: str) -> int:\n    try: return int(s.split(',')[0])\n    except: return 0\n\n@pw.udf\ndef decode_rolling_sentiment(s: str) -> float:\n    try: return float(s.split(',')[1])\n    except: return 0.0"
+    },
+    {
+      "AllowMultiple": false,
+      "EndLine": 480,
+      "ReplacementContent": "        headline_sample   = pw.left.headline_sample,\n        articles_last_24h = decode_articles_last_24h(pw.left.latest_rolling),\n        expected_hourly_rate = decode_expected_hourly_rate(pw.left.latest_rolling),\n        velocity          = decode_normalized_velocity(pw.left.latest_rolling),\n    )\n\n    company_risk = company_with_price.select(",
+      "StartLine": 467,
+      "TargetContent": "        headline_sample   = pw.left.headline_sample,\n    )\n\n    # 4d. Media Velocity (normalized article count surge proxy)\n    @pw.udf\n    def compute_velocity(articles_last_hour: int) -> float:\n        baseline = 2.0\n        raw_velocity = articles_last_hour / baseline\n        return round(min(3.0, raw_velocity) / 3.0, 4)   # normalize to [0, 1]\n\n    company_risk = company_with_price.select(\n        *pw.this,\n        velocity = compute_velocity(pw.this.articles_last_hour),\n    ).select("
+    },
+    {
+      "AllowMultiple": false,
+      "EndLine": 532,
+      "ReplacementContent": "    macro_risk = macro_stats.select(\n        *pw.this,\n        articles_last_hour = decode_articles_last_hour(pw.this.latest_rolling),\n        rolling_sentiment  = decode_rolling_sentiment(pw.this.latest_rolling),\n        articles_last_24h = decode_articles_last_24h(pw.this.latest_rolling),\n        expected_hourly_rate = decode_expected_hourly_rate(pw.this.latest_rolling),\n        velocity = decode_normalized_velocity(pw.this.latest_rolling),\n    ).select(",
+      "StartLine": 519,
+      "TargetContent": "    @pw.udf\n    def compute_macro_velocity(articles_last_hour: int) -> float:\n        baseline = 20.0\n        raw_velocity = articles_last_hour / baseline\n        return round(min(3.0, raw_velocity) / 3.0, 4)\n\n    macro_risk = macro_stats.select(\n        *pw.this,\n        articles_last_hour = decode_articles_last_hour(pw.this.latest_rolling),\n        rolling_sentiment  = decode_rolling_sentiment(pw.this.latest_rolling),\n    ).select(\n        *pw.this,\n        velocity    = compute_macro_velocity(pw.this.articles_last_hour),\n    ).select("
+    }
+  ],
+  "TargetFile": "/Users/jils/Projects/final_team58/backend/carbon-intelligence/server/pipeline.py",
+  "toolAction": "Update velocity algorithm in pipeline.py",
+  "toolSummary": "Update pipeline.py"
+}
+========================================
+{
+  "Description": "Export 24h volume for high impact events",
+  "Instruction": "Add articles_last_24h to the select for high_impact_company and high_impact_macro",
+  "ReplacementChunks": [
+    {
+      "AllowMultiple": false,
+      "EndLine": 581,
+      "ReplacementContent": "        article_count     = pw.this.article_count,\n        articles_last_24h = pw.this.articles_last_24h,\n        source_count      = pw.this.source_count,\n        headline_sample   = pw.this.headline_sample,\n        change_percent    = pw.this.change_percent,\n    )",
+      "StartLine": 577,
+      "TargetContent": "        article_count     = pw.this.article_count,\n        source_count      = pw.this.source_count,\n        headline_sample   = pw.this.headline_sample,\n        change_percent    = pw.this.change_percent,\n    )"
+    },
+    {
+      "AllowMultiple": false,
+      "EndLine": 601,
+      "ReplacementContent": "        article_count     = pw.this.article_count,\n        articles_last_24h = pw.this.articles_last_24h,\n        source_count      = pw.this.source_count,\n        headline_sample   = pw.this.headline_sample,\n        change_percent    = pw.cast(float, 0.0),\n    )",
+      "StartLine": 597,
+      "TargetContent": "        article_count     = pw.this.article_count,\n        source_count      = pw.this.source_count,\n        headline_sample   = pw.this.headline_sample,\n        change_percent    = pw.cast(float, 0.0),\n    )"
+    }
+  ],
+  "TargetFile": "/Users/jils/Projects/final_team58/backend/carbon-intelligence/server/pipeline.py",
+  "toolAction": "Update pipeline.py exports",
+  "toolSummary": "Update pipeline.py"
+}
+========================================
+{
+  "Description": "Add pipeline_latency_ms to reductions",
+  "Instruction": "Add pipeline_latency_ms propagation to company and macro stats, and pass it to output streams.",
+  "ReplacementChunks": [
+    {
+      "AllowMultiple": false,
+      "EndLine": 487,
+      "ReplacementContent": "    company_stats = company_enriched.groupby(pw.this.ticker).reduce(\n        ticker          = pw.this.ticker,\n        latest_rolling  = pw.reducers.latest(pw.this.rolling_stats_str),\n        source_count    = pw.reducers.count(),        # approximation; true dedup needs Set reducer\n        headline_sample = pw.reducers.latest(pw.this.title),\n        pipeline_latency_ms = pw.reducers.latest(pw.this.pipeline_latency_ms),\n    )",
+      "StartLine": 481,
+      "TargetContent": "    company_stats = company_enriched.groupby(pw.this.ticker).reduce(\n        ticker          = pw.this.ticker,\n        latest_rolling  = pw.reducers.latest(pw.this.rolling_stats_str),\n        source_count    = pw.reducers.count(),        # approximation; true dedup needs Set reducer\n        headline_sample = pw.reducers.latest(pw.this.title),\n    )"
+    },
+    {
+      "AllowMultiple": false,
+      "EndLine": 506,
+      "ReplacementContent": "        headline_sample   = pw.left.headline_sample,\n        pipeline_latency_ms = pw.left.pipeline_latency_ms,\n        articles_last_24h = decode_articles_last_24h(pw.left.latest_rolling),\n        expected_hourly_rate = decode_expected_hourly_rate(pw.left.latest_rolling),\n        velocity          = decode_normalized_velocity(pw.left.latest_rolling),\n    )",
+      "StartLine": 500,
+      "TargetContent": "        headline_sample   = pw.left.headline_sample,\n        articles_last_24h = decode_articles_last_24h(pw.left.latest_rolling),\n        expected_hourly_rate = decode_expected_hourly_rate(pw.left.latest_rolling),\n        velocity          = decode_normalized_velocity(pw.left.latest_rolling),\n    )"
+    },
+    {
+      "AllowMultiple": false,
+      "EndLine": 544,
+      "ReplacementContent": "    # 5b. Per-Theme Rolling Aggregates\n    macro_stats = macro_enriched.groupby(pw.this.theme).reduce(\n        theme           = pw.this.theme,\n        latest_rolling  = pw.reducers.latest(pw.this.rolling_stats_str),\n        source_count    = pw.reducers.count(),\n        headline_sample = pw.reducers.latest(pw.this.title),\n        pipeline_latency_ms = pw.reducers.latest(pw.this.pipeline_latency_ms),\n    )",
+      "StartLine": 537,
+      "TargetContent": "    # 5b. Per-Theme Rolling Aggregates\n    macro_stats = macro_enriched.groupby(pw.this.theme).reduce(\n        theme           = pw.this.theme,\n        latest_rolling  = pw.reducers.latest(pw.this.rolling_stats_str),\n        source_count    = pw.reducers.count(),\n        headline_sample = pw.reducers.latest(pw.this.title),\n    )"
+    },
+    {
+      "AllowMultiple": false,
+      "EndLine": 584,
+      "ReplacementContent": "        articles_last_24h = pw.this.articles_last_24h,\n        source_count      = pw.this.source_count,\n        headline_sample   = pw.this.headline_sample,\n        change_percent    = pw.this.change_percent,\n        pipeline_latency_ms = pw.this.pipeline_latency_ms,\n    )",
+      "StartLine": 578,
+      "TargetContent": "        articles_last_24h = pw.this.articles_last_24h,\n        source_count      = pw.this.source_count,\n        headline_sample   = pw.this.headline_sample,\n        change_percent    = pw.this.change_percent,\n    )"
+    },
+    {
+      "AllowMultiple": false,
+      "EndLine": 605,
+      "ReplacementContent": "        articles_last_24h = pw.this.articles_last_24h,\n        source_count      = pw.this.source_count,\n        headline_sample   = pw.this.headline_sample,\n        change_percent    = pw.cast(float, 0.0),\n        pipeline_latency_ms = pw.this.pipeline_latency_ms,\n    )",
+      "StartLine": 599,
+      "TargetContent": "        articles_last_24h = pw.this.articles_last_24h,\n        source_count      = pw.this.source_count,\n        headline_sample   = pw.this.headline_sample,\n        change_percent    = pw.cast(float, 0.0),\n    )"
+    }
+  ],
+  "TargetFile": "/Users/jils/Projects/final_team58/backend/carbon-intelligence/server/pipeline.py",
+  "toolAction": "Update pipeline latency propagation",
+  "toolSummary": "Update pipeline.py"
+}
+========================================
+{
+  "Description": "Replace JSONL outputs with PostgreSQL snapshot writes and merge companies in pipeline.py",
+  "Instruction": "Replace pw.io.jsonlines with pw.io.postgres.write using snapshot mode",
+  "ReplacementChunks": [
+    {
+      "AllowMultiple": false,
+      "EndLine": 636,
+      "ReplacementContent": "    # ------------------------------------------------------------------\n    # 7. OUTPUTS (PostgreSQL Snapshot Tables)\n    # ------------------------------------------------------------------\n    \n    postgres_settings = {\n        \"host\": \"postgres\",\n        \"port\": \"5432\",\n        \"dbname\": \"carbon_intel\",\n        \"user\": \"carbon\",\n        \"password\": \"carbonpw\"\n    }\n\n    # Write enriched_news\n    all_enriched_news = company_enriched.promise_universes_are_disjoint(macro_enriched).concat(macro_enriched)\n    pw.io.postgres.write(\n        all_enriched_news, \n        postgres_settings, \n        table_name=\"enriched_news\", \n        output_table_type=\"snapshot\", \n        primary_key=[all_enriched_news.news_id], \n        init_mode=\"create_if_not_exists\"\n    )\n\n    # Write macro_trends\n    pw.io.postgres.write(\n        macro_risk, \n        postgres_settings, \n        table_name=\"macro_trends\", \n        output_table_type=\"snapshot\", \n        primary_key=[macro_risk.theme], \n        init_mode=\"create_if_not_exists\"\n    )\n\n    # Merge finance and company_risk -> companies\n    # Use full outer join to ensure we get prices for companies with no news, and news for companies with delayed prices.\n    companies = company_risk.join_outer(\n        finance, \n        company_risk.ticker == finance.ticker\n    ).select(\n        ticker = pw.coalesce(company_risk.ticker, finance.ticker),\n        company_name = pw.coalesce(finance.company_name, company_risk.company_name),\n        current_price = pw.coalesce(finance.stock_price, company_risk.stock_price),\n        price_change = pw.coalesce(finance.change_percent, company_risk.change_percent),\n        market_cap = finance.market_cap,\n        industry = finance.industry,\n        rolling_sentiment = company_risk.rolling_sentiment,\n        news_volume = company_risk.article_count,\n        risk_score = company_risk.risk_score,\n        confidence = company_risk.confidence,\n        pipeline_latency_ms = company_risk.pipeline_latency_ms,\n        last_updated = finance.timestamp\n    )\n    \n    pw.io.postgres.write(\n        companies, \n        postgres_settings, \n        table_name=\"companies\", \n        output_table_type=\"snapshot\", \n        primary_key=[companies.ticker], \n        init_mode=\"create_if_not_exists\"\n    )\n\n    # Write projects\n    pw.io.postgres.write(\n        verra, \n        postgres_settings, \n        table_name=\"projects\", \n        output_table_type=\"snapshot\", \n        primary_key=[verra.project_id], \n        init_mode=\"create_if_not_exists\"\n    )\n\n    # Write high_impact_events\n    high_impact_company_with_id = high_impact_company.select(\n        *pw.this,\n        event_id = pw.cast(str, \"COMPANY_\") + pw.this.ticker\n    )\n    high_impact_macro_with_id = high_impact_macro.select(\n        *pw.this,\n        event_id = pw.cast(str, \"MACRO_\") + pw.this.theme\n    )\n    \n    all_high_impact = high_impact_company_with_id.promise_universes_are_disjoint(high_impact_macro_with_id).concat(high_impact_macro_with_id)\n    \n    pw.io.postgres.write(\n        all_high_impact, \n        postgres_settings, \n        table_name=\"high_impact_events\", \n        output_table_type=\"snapshot\", \n        primary_key=[all_high_impact.event_id], \n        init_mode=\"create_if_not_exists\"\n    )\n\n    print(\"\u2705 Market Intelligence Pipeline ready.\")\n    print(f\"   Outputs natively streaming to PostgreSQL serving tables via snapshot UPSERTs.\")\n\n    return (\n        news, finance, verra,\n        company_risk, macro_risk,\n        high_impact_company, high_impact_macro,\n    )",
+      "StartLine": 610,
+      "TargetContent": "    # ------------------------------------------------------------------\n    # 7. OUTPUTS\n    # ------------------------------------------------------------------\n\n    # Standard pass-through streams (news and finance for existing RAG + UI)\n    pw.io.jsonlines.write(news,    \"./output/news.jsonl\")\n    pw.io.jsonlines.write(finance, \"./output/finance.jsonl\")\n    pw.io.jsonlines.write(verra,   \"./output/projects.jsonl\")\n\n    # Enriched intelligence streams\n    all_enriched_news = company_enriched.promise_universes_are_disjoint(macro_enriched).concat(macro_enriched)\n    pw.io.jsonlines.write(all_enriched_news, \"./output/enriched_news.jsonl\")\n    pw.io.jsonlines.write(company_risk,      \"./output/company_risk.jsonl\")\n    pw.io.jsonlines.write(macro_risk,        \"./output/macro_trends.jsonl\")\n    all_high_impact = high_impact_company.promise_universes_are_disjoint(high_impact_macro).concat(high_impact_macro)\n    pw.io.jsonlines.write(all_high_impact, \"./output/high_impact_events.jsonl\")\n\n    print(\"\u2705 Market Intelligence Pipeline ready.\")\n    print(f\"   Outputs: news.jsonl, finance.jsonl, enriched_news.jsonl,\")\n    print(f\"            company_risk.jsonl, macro_trends.jsonl, high_impact_events.jsonl\")\n\n    return (\n        news, finance, verra,\n        company_risk, macro_risk,\n        high_impact_company, high_impact_macro,\n    )"
+    }
+  ],
+  "TargetFile": "/Users/jils/Projects/final_team58/backend/carbon-intelligence/server/pipeline.py",
+  "toolAction": "Modify pipeline.py outputs",
+  "toolSummary": "Modify pipeline.py"
+}
+========================================
+{
+  "Description": "Filter null primary keys for postgres snapshot writes in pipeline.py",
+  "Instruction": "Filter out null primary keys in all tables written to postgres via snapshot",
+  "ReplacementChunks": [
+    {
+      "AllowMultiple": false,
+      "EndLine": 629,
+      "ReplacementContent": "    # Write enriched_news\n    all_enriched_news = company_enriched.promise_universes_are_disjoint(macro_enriched).concat(macro_enriched)\n    all_enriched_news = all_enriched_news.filter(all_enriched_news.news_id.is_not_none())\n    pw.io.postgres.write(\n        all_enriched_news, \n        postgres_settings, \n        table_name=\"enriched_news\", \n        output_table_type=\"snapshot\", \n        primary_key=[all_enriched_news.news_id], ",
+      "StartLine": 622,
+      "TargetContent": "    # Write enriched_news\n    all_enriched_news = company_enriched.promise_universes_are_disjoint(macro_enriched).concat(macro_enriched)\n    pw.io.postgres.write(\n        all_enriched_news, \n        postgres_settings, \n        table_name=\"enriched_news\", \n        output_table_type=\"snapshot\", \n        primary_key=[all_enriched_news.news_id], "
+    },
+    {
+      "AllowMultiple": false,
+      "EndLine": 639,
+      "ReplacementContent": "    # Write macro_trends\n    macro_risk = macro_risk.filter(macro_risk.theme.is_not_none())\n    pw.io.postgres.write(\n        macro_risk, \n        postgres_settings, \n        table_name=\"macro_trends\", \n        output_table_type=\"snapshot\", \n        primary_key=[macro_risk.theme], ",
+      "StartLine": 633,
+      "TargetContent": "    # Write macro_trends\n    pw.io.postgres.write(\n        macro_risk, \n        postgres_settings, \n        table_name=\"macro_trends\", \n        output_table_type=\"snapshot\", \n        primary_key=[macro_risk.theme], "
+    },
+    {
+      "AllowMultiple": false,
+      "EndLine": 668,
+      "ReplacementContent": "    companies = companies.filter(companies.ticker.is_not_none())\n    pw.io.postgres.write(\n        companies, \n        postgres_settings, \n        table_name=\"companies\", \n        output_table_type=\"snapshot\", \n        primary_key=[companies.ticker], ",
+      "StartLine": 663,
+      "TargetContent": "    pw.io.postgres.write(\n        companies, \n        postgres_settings, \n        table_name=\"companies\", \n        output_table_type=\"snapshot\", \n        primary_key=[companies.ticker], "
+    },
+    {
+      "AllowMultiple": false,
+      "EndLine": 678,
+      "ReplacementContent": "    # Write projects\n    verra = verra.filter(verra.project_id.is_not_none())\n    pw.io.postgres.write(\n        verra, \n        postgres_settings, \n        table_name=\"projects\", \n        output_table_type=\"snapshot\", \n        primary_key=[verra.project_id], ",
+      "StartLine": 672,
+      "TargetContent": "    # Write projects\n    pw.io.postgres.write(\n        verra, \n        postgres_settings, \n        table_name=\"projects\", \n        output_table_type=\"snapshot\", \n        primary_key=[verra.project_id], "
+    },
+    {
+      "AllowMultiple": false,
+      "EndLine": 699,
+      "ReplacementContent": "    all_high_impact = high_impact_company_with_id.promise_universes_are_disjoint(high_impact_macro_with_id).concat(high_impact_macro_with_id)\n    all_high_impact = all_high_impact.filter(all_high_impact.event_id.is_not_none())\n    \n    pw.io.postgres.write(\n        all_high_impact, \n        postgres_settings, \n        table_name=\"high_impact_events\", \n        output_table_type=\"snapshot\", \n        primary_key=[all_high_impact.event_id],",
+      "StartLine": 692,
+      "TargetContent": "    all_high_impact = high_impact_company_with_id.promise_universes_are_disjoint(high_impact_macro_with_id).concat(high_impact_macro_with_id)\n    \n    pw.io.postgres.write(\n        all_high_impact, \n        postgres_settings, \n        table_name=\"high_impact_events\", \n        output_table_type=\"snapshot\", \n        primary_key=[all_high_impact.event_id],"
+    }
+  ],
+  "TargetFile": "/Users/jils/Projects/final_team58/backend/carbon-intelligence/server/pipeline.py",
+  "toolAction": "Fix nullable primary keys",
+  "toolSummary": "Fix pipeline.py"
+}
+========================================
+{
+  "Description": "Add init_mode='replace' to all pw.io.postgres.write calls in pipeline.py",
+  "Instruction": "Add init_mode='replace' to all pw.io.postgres.write calls so Pathway correctly creates/replaces tables with matching schemas",
+  "ReplacementChunks": [
+    {
+      "AllowMultiple": false,
+      "EndLine": 629,
+      "ReplacementContent": "    pw.io.postgres.write(\n        all_enriched_news, \n        postgres_settings, \n        table_name=\"enriched_news\", \n        output_table_type=\"snapshot\", \n        primary_key=[all_enriched_news.news_id], \n        init_mode=\"replace\"\n    )",
+      "StartLine": 623,
+      "TargetContent": "    pw.io.postgres.write(\n        all_enriched_news, \n        postgres_settings, \n        table_name=\"enriched_news\", \n        output_table_type=\"snapshot\", \n        primary_key=[all_enriched_news.news_id], \n    )"
+    },
+    {
+      "AllowMultiple": false,
+      "EndLine": 639,
+      "ReplacementContent": "    pw.io.postgres.write(\n        macro_risk, \n        postgres_settings, \n        table_name=\"macro_trends\", \n        output_table_type=\"snapshot\", \n        primary_key=[macro_risk.theme], \n        init_mode=\"replace\"\n    )",
+      "StartLine": 633,
+      "TargetContent": "    pw.io.postgres.write(\n        macro_risk, \n        postgres_settings, \n        table_name=\"macro_trends\", \n        output_table_type=\"snapshot\", \n        primary_key=[macro_risk.theme], \n    )"
+    },
+    {
+      "AllowMultiple": false,
+      "EndLine": 668,
+      "ReplacementContent": "    pw.io.postgres.write(\n        companies, \n        postgres_settings, \n        table_name=\"companies\", \n        output_table_type=\"snapshot\", \n        primary_key=[companies.ticker], \n        init_mode=\"replace\"\n    )",
+      "StartLine": 662,
+      "TargetContent": "    pw.io.postgres.write(\n        companies, \n        postgres_settings, \n        table_name=\"companies\", \n        output_table_type=\"snapshot\", \n        primary_key=[companies.ticker], \n    )"
+    },
+    {
+      "AllowMultiple": false,
+      "EndLine": 678,
+      "ReplacementContent": "    pw.io.postgres.write(\n        verra, \n        postgres_settings, \n        table_name=\"projects\", \n        output_table_type=\"snapshot\", \n        primary_key=[verra.project_id], \n        init_mode=\"replace\"\n    )",
+      "StartLine": 672,
+      "TargetContent": "    pw.io.postgres.write(\n        verra, \n        postgres_settings, \n        table_name=\"projects\", \n        output_table_type=\"snapshot\", \n        primary_key=[verra.project_id], \n    )"
+    },
+    {
+      "AllowMultiple": false,
+      "EndLine": 699,
+      "ReplacementContent": "    pw.io.postgres.write(\n        all_high_impact, \n        postgres_settings, \n        table_name=\"high_impact_events\", \n        output_table_type=\"snapshot\", \n        primary_key=[all_high_impact.event_id],\n        init_mode=\"replace\"\n    )",
+      "StartLine": 693,
+      "TargetContent": "    pw.io.postgres.write(\n        all_high_impact, \n        postgres_settings, \n        table_name=\"high_impact_events\", \n        output_table_type=\"snapshot\", \n        primary_key=[all_high_impact.event_id],\n    )"
+    }
+  ],
+  "TargetFile": "/Users/jils/Projects/final_team58/backend/carbon-intelligence/server/pipeline.py",
+  "toolAction": "Add init_mode to postgres write",
+  "toolSummary": "Fix pipeline.py"
+}
+========================================
+{
+  "Description": "Modify pipeline.py to output to PostgreSQL instead of JSONL",
+  "Instruction": "Replace the jsonlines outputs with postgres outputs, add companies table join",
+  "ReplacementChunks": [
+    {
+      "AllowMultiple": false,
+      "EndLine": 630,
+      "ReplacementContent": "    # ------------------------------------------------------------------\n    # 7. POSTGRES SERVING LAYER\n    # ------------------------------------------------------------------\n    postgres_settings = {\n        \"host\": \"postgres\",\n        \"port\": \"5432\",\n        \"dbname\": \"carbon_intel\",\n        \"user\": \"carbon\",\n        \"password\": \"carbonpw\"\n    }\n\n    # Standard pass-through stream for projects\n    pw.io.postgres.write(\n        verra, \n        postgres_settings, \n        \"projects\", \n        output_table_type=\"snapshot\", \n        primary_key=[verra.id], \n        init_mode=\"create_if_not_exists\"\n    )\n\n    # Enriched news feed\n    all_enriched_news = company_enriched.promise_universes_are_disjoint(macro_enriched).concat(macro_enriched)\n    pw.io.postgres.write(\n        all_enriched_news, \n        postgres_settings, \n        \"enriched_news\", \n        output_table_type=\"snapshot\", \n        primary_key=[all_enriched_news.news_id], \n        init_mode=\"create_if_not_exists\"\n    )\n\n    # Merge finance and company_risk into companies table\n    companies = company_risk.join_outer(\n        finance,\n        company_risk.ticker == finance.ticker\n    ).select(\n        ticker            = pw.coalesce(finance.ticker, company_risk.ticker),\n        company_name      = pw.coalesce(finance.company_name, company_risk.company_name),\n        current_price     = pw.coalesce(finance.stock_price, company_risk.stock_price),\n        price_change      = pw.coalesce(finance.change_percent, company_risk.change_percent),\n        market_cap        = finance.market_cap,\n        industry          = finance.industry,\n        rolling_sentiment = company_risk.rolling_sentiment,\n        news_volume       = company_risk.article_count,\n        risk_score        = company_risk.risk_score,\n        confidence        = company_risk.confidence,\n        last_updated      = pw.coalesce(finance.timestamp, pw.cast(int, 0))\n    )\n    pw.io.postgres.write(\n        companies, \n        postgres_settings, \n        \"companies\", \n        output_table_type=\"snapshot\", \n        primary_key=[companies.ticker], \n        init_mode=\"create_if_not_exists\"\n    )\n\n    # Macro trends\n    pw.io.postgres.write(\n        macro_risk, \n        postgres_settings, \n        \"macro_trends\", \n        output_table_type=\"snapshot\", \n        primary_key=[macro_risk.theme], \n        init_mode=\"create_if_not_exists\"\n    )\n\n    # High impact events\n    all_high_impact = high_impact_company.promise_universes_are_disjoint(high_impact_macro).concat(high_impact_macro)\n    pw.io.postgres.write(\n        all_high_impact, \n        postgres_settings, \n        \"high_impact_events\", \n        output_table_type=\"snapshot\", \n        primary_key=[all_high_impact.ticker, all_high_impact.theme], \n        init_mode=\"create_if_not_exists\"\n    )\n\n    print(\"\u2705 Market Intelligence Pipeline ready.\")\n    print(f\"   Writing snapshots to Postgres tables: projects, enriched_news, companies, macro_trends, high_impact_events\")",
+      "StartLine": 610,
+      "TargetContent": "    # ------------------------------------------------------------------\n    # 7. OUTPUTS\n    # ------------------------------------------------------------------\n\n    # Standard pass-through streams (news and finance for existing RAG + UI)\n    pw.io.jsonlines.write(news,    \"./output/news.jsonl\")\n    pw.io.jsonlines.write(finance, \"./output/finance.jsonl\")\n    pw.io.jsonlines.write(verra,   \"./output/projects.jsonl\")\n\n    # Enriched intelligence streams\n    all_enriched_news = company_enriched.promise_universes_are_disjoint(macro_enriched).concat(macro_enriched)\n    pw.io.jsonlines.write(all_enriched_news, \"./output/enriched_news.jsonl\")\n    pw.io.jsonlines.write(company_risk,      \"./output/company_risk.jsonl\")\n    pw.io.jsonlines.write(macro_risk,        \"./output/macro_trends.jsonl\")\n    all_high_impact = high_impact_company.promise_universes_are_disjoint(high_impact_macro).concat(high_impact_macro)\n    pw.io.jsonlines.write(all_high_impact, \"./output/high_impact_events.jsonl\")\n\n    print(\"\u2705 Market Intelligence Pipeline ready.\")\n    print(f\"   Outputs: news.jsonl, finance.jsonl, enriched_news.jsonl,\")\n    print(f\"            company_risk.jsonl, macro_trends.jsonl, high_impact_events.jsonl\")"
+    }
+  ],
+  "TargetFile": "/Users/jils/Projects/final_team58/backend/carbon-intelligence/server/pipeline.py",
+  "toolAction": "Update pipeline.py outputs",
+  "toolSummary": "Update pipeline.py outputs"
+}
+========================================
+{
+  "Description": "Fix nullable primary keys in pipeline.py",
+  "Instruction": "Add .filter(pkey.is_not_none()) before pw.io.postgres.write()",
+  "ReplacementChunks": [
+    {
+      "AllowMultiple": false,
+      "EndLine": 624,
+      "ReplacementContent": "    # Enriched News\n    all_enriched_news = company_enriched.promise_universes_are_disjoint(macro_enriched).concat(macro_enriched)\n    all_enriched_news = all_enriched_news.filter(all_enriched_news.news_id.is_not_none())\n    pw.io.postgres.write(",
+      "StartLine": 622,
+      "TargetContent": "    # Enriched News\n    all_enriched_news = company_enriched.promise_universes_are_disjoint(macro_enriched).concat(macro_enriched)\n    pw.io.postgres.write("
+    },
+    {
+      "AllowMultiple": false,
+      "EndLine": 657,
+      "ReplacementContent": "        pipeline_latency_ms = pw.coalesce(pw.right.pipeline_latency_ms, 0.0)\n    )\n    companies = companies.filter(companies.ticker.is_not_none())\n    pw.io.postgres.write(",
+      "StartLine": 655,
+      "TargetContent": "        pipeline_latency_ms = pw.coalesce(pw.right.pipeline_latency_ms, 0.0)\n    )\n    pw.io.postgres.write("
+    },
+    {
+      "AllowMultiple": false,
+      "EndLine": 666,
+      "ReplacementContent": "    # Macro Trends\n    macro_risk_filtered = macro_risk.filter(macro_risk.theme.is_not_none())\n    pw.io.postgres.write(\n        macro_risk_filtered, ",
+      "StartLine": 665,
+      "TargetContent": "    # Macro Trends\n    pw.io.postgres.write(\n        macro_risk, "
+    },
+    {
+      "AllowMultiple": false,
+      "EndLine": 676,
+      "ReplacementContent": "    # Projects (Verra)\n    verra_filtered = verra.filter(verra.id.is_not_none())\n    pw.io.postgres.write(\n        verra_filtered, ",
+      "StartLine": 674,
+      "TargetContent": "    # Projects (Verra)\n    pw.io.postgres.write(\n        verra, "
+    },
+    {
+      "AllowMultiple": false,
+      "EndLine": 693,
+      "ReplacementContent": "    all_high_impact_with_id = all_high_impact.select(\n        *pw.this,\n        event_id = pw.coalesce(pw.this.ticker, pw.this.theme)\n    )\n    all_high_impact_with_id = all_high_impact_with_id.filter(all_high_impact_with_id.event_id.is_not_none())\n    \n    pw.io.postgres.write(",
+      "StartLine": 688,
+      "TargetContent": "    all_high_impact_with_id = all_high_impact.select(\n        *pw.this,\n        event_id = pw.coalesce(pw.this.ticker, pw.this.theme)\n    )\n    \n    pw.io.postgres.write("
+    }
+  ],
+  "TargetFile": "/Users/jils/Projects/final_team58/backend/carbon-intelligence/server/pipeline.py",
+  "toolAction": "Fix nullable PKs",
+  "toolSummary": "Fix nullable PKs"
+}
+========================================
+{
+  "Description": "Fix column references for filtered tables",
+  "Instruction": "Use filtered table columns for primary keys",
+  "ReplacementChunks": [
+    {
+      "AllowMultiple": false,
+      "EndLine": 672,
+      "ReplacementContent": "    # Macro Trends\n    macro_risk = macro_risk.filter(macro_risk.theme.is_not_none())\n    pw.io.postgres.write(\n        macro_risk, \n        postgres_settings, \n        table_name=\"macro_trends\", \n        output_table_type=\"snapshot\", \n        primary_key=[macro_risk.theme]\n    )",
+      "StartLine": 664,
+      "TargetContent": "    # Macro Trends\n    macro_risk_filtered = macro_risk.filter(macro_risk.theme.is_not_none())\n    pw.io.postgres.write(\n        macro_risk_filtered, \n        postgres_settings, \n        table_name=\"macro_trends\", \n        output_table_type=\"snapshot\", \n        primary_key=[macro_risk.theme]\n    )"
+    },
+    {
+      "AllowMultiple": false,
+      "EndLine": 683,
+      "ReplacementContent": "    # Projects (Verra)\n    verra = verra.filter(verra.project_id.is_not_none())\n    pw.io.postgres.write(\n        verra, \n        postgres_settings, \n        table_name=\"projects\", \n        output_table_type=\"snapshot\", \n        primary_key=[verra.project_id]\n    )",
+      "StartLine": 675,
+      "TargetContent": "    # Projects (Verra)\n    verra_filtered = verra.filter(verra.project_id.is_not_none())\n    pw.io.postgres.write(\n        verra_filtered, \n        postgres_settings, \n        table_name=\"projects\", \n        output_table_type=\"snapshot\", \n        primary_key=[verra.project_id]\n    )"
+    }
+  ],
+  "TargetFile": "/Users/jils/Projects/final_team58/backend/carbon-intelligence/server/pipeline.py",
+  "toolAction": "Fix PK references",
+  "toolSummary": "Fix PK references"
+}
+========================================
+{
+  "Description": "Remove rolling_stats_str from output tables",
+  "Instruction": "Select exact columns for all_enriched_news and macro_risk",
+  "ReplacementChunks": [
+    {
+      "AllowMultiple": false,
+      "EndLine": 624,
+      "ReplacementContent": "    # Enriched News\n    all_enriched_news = company_enriched.promise_universes_are_disjoint(macro_enriched).concat(macro_enriched)\n    all_enriched_news = all_enriched_news.select(\n        news_id = pw.this.news_id,\n        title = pw.this.title,\n        summary = pw.this.summary,\n        published = pw.this.published,\n        source = pw.this.source,\n        link = pw.this.link,\n        classification = pw.this.classification,\n        ticker = pw.this.ticker,\n        sentiment_score = pw.this.sentiment_score,\n        inserted_at = pw.this.inserted_at,\n        theme = pw.this.theme,\n        pipeline_latency_ms = pw.this.pipeline_latency_ms\n    ).filter(pw.this.news_id.is_not_none())\n    pw.io.postgres.write(",
+      "StartLine": 622,
+      "TargetContent": "    # Enriched News\n    all_enriched_news = company_enriched.promise_universes_are_disjoint(macro_enriched).concat(macro_enriched)\n    all_enriched_news = all_enriched_news.filter(all_enriched_news.news_id.is_not_none())\n    pw.io.postgres.write("
+    },
+    {
+      "AllowMultiple": false,
+      "EndLine": 665,
+      "ReplacementContent": "    # Macro Trends\n    macro_risk = macro_risk.select(\n        theme = pw.this.theme,\n        rolling_sentiment = pw.this.rolling_sentiment,\n        article_count = pw.this.article_count,\n        velocity = pw.this.velocity,\n        risk_score = pw.this.risk_score,\n        confidence = pw.this.confidence,\n        articles_last_24h = pw.this.articles_last_24h,\n        articles_last_hour = pw.this.articles_last_hour,\n        source_count = pw.this.source_count,\n        headline_sample = pw.this.headline_sample,\n        pipeline_latency_ms = pw.this.pipeline_latency_ms\n    ).filter(pw.this.theme.is_not_none())\n    pw.io.postgres.write(",
+      "StartLine": 664,
+      "TargetContent": "    # Macro Trends\n    macro_risk = macro_risk.filter(macro_risk.theme.is_not_none())\n    pw.io.postgres.write("
+    }
+  ],
+  "TargetFile": "/Users/jils/Projects/final_team58/backend/carbon-intelligence/server/pipeline.py",
+  "toolAction": "Fix pipeline schema mismatches",
+  "toolSummary": "Fix pipeline schema mismatches"
+}
+========================================
+{
+  "Description": "Add unified retrieval API to pipeline.py",
+  "Instruction": "Add REST API for Vector Document Index and return query table",
+  "ReplacementChunks": [
+    {
+      "AllowMultiple": false,
+      "EndLine": 761,
+      "ReplacementContent": "    # ------------------------------------------------------------------\n    # 8. UNIFIED RETRIEVAL API (VECTOR STORE)\n    # ------------------------------------------------------------------\n    from pathway.stdlib.indexing import default_vector_document_index\n    \n    # 8.1 Setup REST API for queries\n    class SearchQuery(pw.Schema):\n        collection: str\n        query: str\n        top_k: int\n\n    query_table, response_writer = pw.io.http.rest_connector(\n        host=\"0.0.0.0\",\n        port=8080,\n        schema=SearchQuery,\n        autocommit_duration_ms=50,\n        delete_completed_queries=True\n    )\n\n    # 8.2 Build News Index\n    news_docs = all_enriched_news.with_columns(\n        doc_text = pw.this.title + \" \" + pw.this.summary,\n        doc_metadata = pw.this\n    )\n    news_index = default_vector_document_index(\n        news_docs.doc_text,\n        news_docs,\n        metadata_column=news_docs.doc_metadata,\n        dimensions=384,\n        embedder=generate_embedding_udf\n    )\n\n    # 8.3 Build Projects Index\n    projects_docs = verra.with_columns(\n        doc_text = pw.this.name + \" \" + pw.coalesce(pw.this.category, \"\") + \" \" + pw.coalesce(pw.this.country, \"\"),\n        doc_metadata = pw.this\n    )\n    projects_index = default_vector_document_index(\n        projects_docs.doc_text,\n        projects_docs,\n        metadata_column=projects_docs.doc_metadata,\n        dimensions=384,\n        embedder=generate_embedding_udf\n    )\n\n    # 8.4 Perform queries\n    news_queries = query_table.filter(pw.this.collection == \"news\")\n    news_results = news_index.query(\n        news_queries.query, \n        number_of_matches=10  # fallback static since top_k column might not be supported here natively\n    ).select(results=pw.this._metadata)\n\n    projects_queries = query_table.filter(pw.this.collection == \"projects\")\n    projects_results = projects_index.query(\n        projects_queries.query, \n        number_of_matches=10\n    ).select(results=pw.this._metadata)\n\n    # Combine and respond\n    combined_results = news_results.concat(projects_results)\n    response_writer(combined_results)\n\n    print(\"\u2705 Market Intelligence Pipeline & Unified Retrieval API (Port 8080) ready.\")\n    print(\"   Outputs connected to PostgreSQL `carbon_serving`\")\n\n    return (\n        news, finance, verra,\n        company_risk, macro_risk,\n        high_impact_company, high_impact_macro,\n        query_table, combined_results\n    )",
+      "StartLine": 756,
+      "TargetContent": "    print(\"\u2705 Market Intelligence Pipeline ready.\")\n    print(\"   Outputs connected to PostgreSQL `carbon_serving`\")\n\n    return (\n        news, finance, verra,\n        company_risk, macro_risk,\n        high_impact_company, high_impact_macro,\n    )"
+    }
+  ],
+  "TargetFile": "/Users/jils/Projects/final_team58/backend/carbon-intelligence/server/pipeline.py",
+  "toolAction": "Add vector index endpoint",
+  "toolSummary": "Add vector index"
+}
+========================================
+{
+  "Description": "Add embedder UDF and Pathway REST endpoint for RAG retrieval to pipeline.py",
+  "Instruction": "Add embedder UDF around line 133, and add REST API towards the end.",
+  "ReplacementChunks": [
+    {
+      "AllowMultiple": false,
+      "EndLine": 133,
+      "ReplacementContent": "    if best_sim >= SIM_THRESHOLD:\n        return best_theme, round(best_sim, 4)\n    return \"General\", round(best_sim, 4)\n\n@pw.udf\ndef embed_document(text: str) -> list[float]:\n    import numpy as np\n    global _embed_model\n    if not _embed_model:\n        return [0.0] * 384\n    return _embed_model.encode(text, normalize_embeddings=True).tolist()\n",
+      "StartLine": 131,
+      "TargetContent": "    if best_sim >= SIM_THRESHOLD:\n        return best_theme, round(best_sim, 4)\n    return \"General\", round(best_sim, 4)"
+    },
+    {
+      "AllowMultiple": false,
+      "EndLine": 757,
+      "ReplacementContent": "    print(\"\u2705 Market Intelligence Pipeline ready.\")\n    print(\"   Outputs connected to PostgreSQL `carbon_serving`\")\n\n    # ---------------------------------------------------------------------------\n    # RAG Retrieval - Vector Index Server\n    # ---------------------------------------------------------------------------\n    from pathway.stdlib.indexing import default_vector_document_index\n    \n    class RetrievalQuery(pw.Schema):\n        collection: str\n        query: str\n        top_k: int\n\n    # Ensure every document is embedded exactly once\n    news_docs = all_enriched_news.with_columns(\n        embedding=embed_document(pw.coalesce(all_enriched_news.title, \"\") + \" \" + pw.coalesce(all_enriched_news.summary, \"\"))\n    )\n    news_index = default_vector_document_index(\n        news_docs.embedding, \n        news_docs, \n        dimensions=384\n    )\n\n    verra_docs = verra.with_columns(\n        embedding=embed_document(pw.coalesce(verra.name, \"\") + \" \" + pw.coalesce(verra.category, \"\"))\n    )\n    projects_index = default_vector_document_index(\n        verra_docs.embedding, \n        verra_docs, \n        dimensions=384\n    )\n\n    queries, response_writer = pw.io.http.rest_connector(\n        host=\"0.0.0.0\", \n        port=8000, \n        schema=RetrievalQuery, \n        autocommit_duration_ms=100\n    )\n\n    # We embed queries using the same embedder\n    queries = queries.with_columns(query_embedding=embed_document(queries.query))\n\n    # Split queries by collection\n    news_queries = queries.filter(queries.collection == \"news\")\n    projects_queries = queries.filter(queries.collection == \"projects\")\n\n    news_res = news_index.query(\n        news_queries.query_embedding, \n        number_of_matches=news_queries.top_k, \n        collapse_rows=True\n    )\n    \n    projects_res = projects_index.query(\n        projects_queries.query_embedding, \n        number_of_matches=projects_queries.top_k, \n        collapse_rows=True\n    )\n\n    # Format output for REST response\n    news_out = news_res.select(\n        id=pw.left.id,\n        result=pw.make_tuple(\n            pw.right.news_id,\n            pw.right.title,\n            pw.right.summary,\n            pw.right.source,\n            pw.right.theme,\n            pw.right.risk_score,\n            pw.right.rolling_sentiment\n        )\n    )\n\n    projects_out = projects_res.select(\n        id=pw.left.id,\n        result=pw.make_tuple(\n            pw.right.project_id,\n            pw.right.name,\n            pw.right.country,\n            pw.right.vintage_year,\n            pw.right.price,\n            pw.right.available_credits,\n            pw.right.category\n        )\n    )\n\n    response_writer(news_out.concat(projects_out))\n    \n    print(\"\u2705 RAG Vector Search Endpoint running on port 8000\")",
+      "StartLine": 756,
+      "TargetContent": "    print(\"\u2705 Market Intelligence Pipeline ready.\")\n    print(\"   Outputs connected to PostgreSQL `carbon_serving`\")"
+    }
+  ],
+  "TargetFile": "/Users/jils/Projects/final_team58/backend/carbon-intelligence/server/pipeline.py",
+  "toolAction": "Edit pipeline.py",
+  "toolSummary": "Edit pipeline.py"
+}
+========================================
+{
+  "Description": "Fix concat schema mismatch by converting results to JSON strings",
+  "Instruction": "Add JSON formatting UDFs and apply them to news_res and projects_res so they share the same schema before concat.",
+  "ReplacementChunks": [
+    {
+      "AllowMultiple": false,
+      "EndLine": 811,
+      "ReplacementContent": "    @pw.udf\n    def format_news_json(news_id: list, title: list, summary: list, source: list, theme: list, risk_score: list, rolling_sentiment: list) -> str:\n        import json\n        return json.dumps([news_id, title, summary, source, theme, risk_score, rolling_sentiment])\n\n    @pw.udf\n    def format_projects_json(project_id: list, name: list, country: list, vintage_year: list, price: list, available_credits: list, category: list) -> str:\n        import json\n        return json.dumps([project_id, name, country, vintage_year, price, available_credits, category])\n\n    # Format output for REST response\n    news_out = news_res.select(\n        id=pw.left.id,\n        result=format_news_json(\n            pw.right.news_id,\n            pw.right.title,\n            pw.right.summary,\n            pw.right.source,\n            pw.right.theme,\n            pw.right.risk_score,\n            pw.right.rolling_sentiment\n        )\n    )\n\n    projects_out = projects_res.select(\n        id=pw.left.id,\n        result=format_projects_json(\n            pw.right.project_id,\n            pw.right.name,\n            pw.right.country,\n            pw.right.vintage_year,\n            pw.right.price,\n            pw.right.available_credits,\n            pw.right.category\n        )\n    )",
+      "StartLine": 811,
+      "TargetContent": "    # Format output for REST response\n    news_out = news_res.select(\n        id=pw.left.id,\n        result=pw.make_tuple(\n            pw.right.news_id,\n            pw.right.title,\n            pw.right.summary,\n            pw.right.source,\n            pw.right.theme,\n            pw.right.risk_score,\n            pw.right.rolling_sentiment\n        )\n    )\n\n    projects_out = projects_res.select(\n        id=pw.left.id,\n        result=pw.make_tuple(\n            pw.right.project_id,\n            pw.right.name,\n            pw.right.country,\n            pw.right.vintage_year,\n            pw.right.price,\n            pw.right.available_credits,\n            pw.right.category\n        )\n    )"
+    }
+  ],
+  "TargetFile": "/Users/jils/Projects/final_team58/backend/carbon-intelligence/server/pipeline.py",
+  "toolAction": "Update pipeline.py",
+  "toolSummary": "Update pipeline JSON formatting"
+}
+========================================
+{
+  "Description": "Fix REST endpoint empty response when indexes are empty",
+  "Instruction": "Use a left join with the original queries table to ensure response_writer always gets an ID, even if no results are found.",
+  "ReplacementChunks": [
+    {
+      "AllowMultiple": false,
+      "EndLine": 851,
+      "ReplacementContent": "    combined_out = news_out.concat(projects_out)\n    \n    # Ensure every query gets a response even if no matches are found\n    final_out = queries.join_left(\n        combined_out,\n        queries.id == combined_out.id\n    ).select(\n        id=queries.id,\n        result=pw.coalesce(combined_out.result, \"[]\")\n    )\n\n    response_writer(final_out)",
+      "StartLine": 849,
+      "TargetContent": "    response_writer(news_out.concat(projects_out))"
+    }
+  ],
+  "TargetFile": "/Users/jils/Projects/final_team58/backend/carbon-intelligence/server/pipeline.py",
+  "toolAction": "Fix pipeline.py",
+  "toolSummary": "Fix pipeline.py left join"
+}
+========================================
+{
+  "Description": "Fix rest_connector id provenance in pipeline.py",
+  "Instruction": "Remove id= named argument in select statements for rest_connector, use positional table.id to preserve provenance.",
+  "ReplacementChunks": [
+    {
+      "AllowMultiple": false,
+      "EndLine": 835,
+      "ReplacementContent": "    # Format output for REST response\n    news_out = news_res.select(\n        pw.left.id,\n        result=format_news_json(\n            pw.right.news_id,\n            pw.right.title,\n            pw.right.summary,\n            pw.right.source,\n            pw.right.theme,\n            pw.right.risk_score,\n            pw.right.rolling_sentiment\n        )\n    )\n\n    projects_out = projects_res.select(\n        pw.left.id,\n        result=format_projects_json(\n            pw.right.project_id,\n            pw.right.name,\n            pw.right.country,\n            pw.right.vintage_year,\n            pw.right.price,\n            pw.right.available_credits,\n            pw.right.category\n        )\n    )",
+      "StartLine": 811,
+      "TargetContent": "    # Format output for REST response\n    news_out = news_res.select(\n        id=pw.left.id,\n        result=format_news_json(\n            pw.right.news_id,\n            pw.right.title,\n            pw.right.summary,\n            pw.right.source,\n            pw.right.theme,\n            pw.right.risk_score,\n            pw.right.rolling_sentiment\n        )\n    )\n\n    projects_out = projects_res.select(\n        id=pw.left.id,\n        result=format_projects_json(\n            pw.right.project_id,\n            pw.right.name,\n            pw.right.country,\n            pw.right.vintage_year,\n            pw.right.price,\n            pw.right.available_credits,\n            pw.right.category\n        )\n    )"
+    },
+    {
+      "AllowMultiple": false,
+      "EndLine": 851,
+      "ReplacementContent": "    combined_out = news_out.concat(projects_out)\n    \n    # Ensure every query gets a response even if no matches are found\n    final_out = queries.join_left(\n        combined_out,\n        queries.id == combined_out.id\n    ).select(\n        queries.id,\n        result=pw.coalesce(combined_out.result, \"[]\")\n    )\n\n    response_writer(final_out)",
+      "StartLine": 841,
+      "TargetContent": "    combined_out = news_out.concat(projects_out)\n    \n    # Ensure every query gets a response even if no matches are found\n    final_out = queries.join_left(\n        combined_out,\n        queries.id == combined_out.id\n    ).select(\n        id=queries.id,\n        result=pw.coalesce(combined_out.result, \"[]\")\n    )\n\n    response_writer(final_out)"
+    }
+  ],
+  "TargetFile": "/Users/jils/Projects/final_team58/backend/carbon-intelligence/server/pipeline.py",
+  "toolAction": "Fix ID column names",
+  "toolSummary": "Fix ID column in REST connector"
+}
+========================================
+{
+  "Description": "Refactor pipeline.py to use two REST routes on port 8000",
+  "Instruction": "Replace the single rest_connector with a PathwayWebserver and two separate rest_connectors (/news and /projects). Remove the concatenation logic entirely.",
+  "ReplacementChunks": [
+    {
+      "AllowMultiple": false,
+      "EndLine": 798,
+      "ReplacementContent": "    # ---------------------------------------------------------------------------\n    # Unified RAG Vector Search Endpoint\n    # ---------------------------------------------------------------------------\n    class RetrievalQuery(pw.Schema):\n        query: str\n        top_k: int\n        collection: str  # Kept for schema compatibility, though no longer used for routing\n    \n    server = pw.io.http.PathwayWebserver(host=\"0.0.0.0\", port=8000)\n\n    news_queries, news_writer = pw.io.http.rest_connector(\n        webserver=server, \n        route=\"/news\", \n        schema=RetrievalQuery, \n        autocommit_duration_ms=100\n    )\n\n    projects_queries, projects_writer = pw.io.http.rest_connector(\n        webserver=server, \n        route=\"/projects\", \n        schema=RetrievalQuery, \n        autocommit_duration_ms=100\n    )\n\n    # Compute query embeddings for both routes\n    news_queries = news_queries.with_columns(query_embedding=embed_document(news_queries.query))\n    projects_queries = projects_queries.with_columns(query_embedding=embed_document(projects_queries.query))\n\n    news_res = news_index.query(\n        news_queries.query_embedding, \n        number_of_matches=news_queries.top_k, \n        collapse_rows=True\n    )\n    \n    projects_res = projects_index.query(\n        projects_queries.query_embedding, \n        number_of_matches=projects_queries.top_k, \n        collapse_rows=True\n    )",
+      "StartLine": 779,
+      "TargetContent": "    # ---------------------------------------------------------------------------\n    # Unified RAG Vector Search Endpoint\n    # ---------------------------------------------------------------------------\n    class RetrievalQuery(pw.Schema):\n        query: str\n        top_k: int\n        collection: str\n    \n    queries, response_writer = pw.io.http.rest_connector(\n        host=\"0.0.0.0\", \n        port=8000, \n        schema=RetrievalQuery, \n        autocommit_duration_ms=100\n    )\n\n    # Compute query embedding\n    queries = queries.with_columns(query_embedding=embed_document(queries.query))\n\n    # Split queries by collection\n    news_queries = queries.filter(queries.collection == \"news\")\n    projects_queries = queries.filter(queries.collection == \"projects\")\n\n    news_res = news_index.query(\n        news_queries.query_embedding, \n        number_of_matches=news_queries.top_k, \n        collapse_rows=True\n    )\n    \n    projects_res = projects_index.query(\n        projects_queries.query_embedding, \n        number_of_matches=projects_queries.top_k, \n        collapse_rows=True\n    )"
+    },
+    {
+      "AllowMultiple": false,
+      "EndLine": 867,
+      "ReplacementContent": "    # Format output for REST response\n    news_out = news_res.select(\n        pw.left.id,\n        result=format_news_json(\n            pw.right.news_id,\n            pw.right.title,\n            pw.right.summary,\n            pw.right.source,\n            pw.right.theme,\n            pw.right.risk_score,\n            pw.right.rolling_sentiment\n        )\n    )\n\n    projects_out = projects_res.select(\n        pw.left.id,\n        result=format_projects_json(\n            pw.right.project_id,\n            pw.right.name,\n            pw.right.country,\n            pw.right.vintage_year,\n            pw.right.price,\n            pw.right.available_credits,\n            pw.right.category\n        )\n    )\n\n    # Write responses\n    news_writer(news_out)\n    projects_writer(projects_out)",
+      "StartLine": 834,
+      "TargetContent": "    # Format output for REST response\n    news_out = news_res.select(\n        pw.left.id,\n        result=format_news_json(\n            pw.right.news_id,\n            pw.right.title,\n            pw.right.summary,\n            pw.right.source,\n            pw.right.theme,\n            pw.right.risk_score,\n            pw.right.rolling_sentiment\n        )\n    )\n\n    projects_out = projects_res.select(\n        pw.left.id,\n        result=format_projects_json(\n            pw.right.project_id,\n            pw.right.name,\n            pw.right.country,\n            pw.right.vintage_year,\n            pw.right.price,\n            pw.right.available_credits,\n            pw.right.category\n        )\n    )\n\n    combined_out = news_out.concat(projects_out)\n    \n    # Ensure every query gets a response even if no matches are found\n    final_out = queries.join_left(\n        combined_out,\n        queries.id == combined_out.id\n    ).select(\n        queries.id,\n        result=pw.coalesce(combined_out.result, \"[]\")\n    )\n\n    response_writer(final_out)"
+    }
+  ],
+  "TargetFile": "/Users/jils/Projects/final_team58/backend/carbon-intelligence/server/pipeline.py",
+  "toolAction": "Use two REST routes in pipeline.py",
+  "toolSummary": "Two REST routes for retriever"
+}
+========================================
+{
+  "Description": "Use VectorStoreServer in pipeline.py",
+  "Instruction": "Replace the RAG logic with VectorStoreServer",
+  "ReplacementChunks": [
+    {
+      "AllowMultiple": false,
+      "EndLine": 885,
+      "ReplacementContent": "    # ---------------------------------------------------------------------------\n    # RAG Retrieval - Vector Index Server (Pathway Native)\n    # ---------------------------------------------------------------------------\n    from pathway.xpacks.llm.vector_store import VectorStoreServer\n\n    @pw.udf\n    def _to_news_metadata(news_id: str, title: str, source: str, theme: str, risk: float, sent: float) -> dict:\n        return {\n            \"collection\": \"news\",\n            \"news_id\": news_id,\n            \"title\": title,\n            \"source\": source,\n            \"theme\": theme,\n            \"risk_score\": risk,\n            \"rolling_sentiment\": sent\n        }\n\n    news_docs = all_enriched_news.select(\n        text=pw.coalesce(all_enriched_news.title, \"\") + \" \" + pw.coalesce(all_enriched_news.summary, \"\"),\n        metadata=_to_news_metadata(\n            pw.coalesce(all_enriched_news.news_id, \"\"),\n            pw.coalesce(all_enriched_news.title, \"\"),\n            pw.coalesce(all_enriched_news.source, \"\"),\n            pw.coalesce(all_enriched_news.theme, \"\"),\n            all_enriched_news.risk_score,\n            all_enriched_news.rolling_sentiment\n        )\n    )\n\n    @pw.udf\n    def _to_project_metadata(project_id: str, name: str, country: str, category: str, price: float) -> dict:\n        return {\n            \"collection\": \"projects\",\n            \"project_id\": project_id,\n            \"name\": name,\n            \"country\": country,\n            \"category\": category,\n            \"price\": price\n        }\n\n    projects_docs = verra.select(\n        text=pw.coalesce(verra.name, \"\") + \" \" + pw.coalesce(verra.category, \"\"),\n        metadata=_to_project_metadata(\n            pw.coalesce(verra.project_id, \"\"),\n            pw.coalesce(verra.name, \"\"),\n            pw.coalesce(verra.country, \"\"),\n            pw.coalesce(verra.category, \"\"),\n            verra.price\n        )\n    )\n\n    # VectorStoreServer natively manages exactly-once embedding using the UDF\n    server = VectorStoreServer(\n        news_docs,\n        projects_docs,\n        embedder=embed_document\n    )\n\n    print(\"\u2705 RAG Vector Search Endpoint running on port 8000 via VectorStoreServer\")\n    # Start the Pathway runtime and the REST endpoints in a background thread\n    server.run_server(host=\"0.0.0.0\", port=8000, threaded=True, with_cache=False)\n\n    return (\n        news, finance, verra,\n        company_risk, macro_risk,\n        high_impact_company, high_impact_macro,\n    )\n",
+      "StartLine": 768,
+      "TargetContent": "    # ---------------------------------------------------------------------------\n    # RAG Retrieval - Vector Index Server\n    # ---------------------------------------------------------------------------\n    from pathway.stdlib.indexing import default_vector_document_index\n    \n    class RetrievalQuery(pw.Schema):\n        collection: str\n        query: str\n        top_k: int\n\n    # Ensure every document is embedded exactly once\n    news_docs = all_enriched_news.with_columns(\n        embedding=embed_document(pw.coalesce(all_enriched_news.title, \"\") + \" \" + pw.coalesce(all_enriched_news.summary, \"\"))\n    )\n    news_index = default_vector_document_index(\n        news_docs.embedding, \n        news_docs, \n        dimensions=384\n    )\n\n    verra_docs = verra.with_columns(\n        embedding=embed_document(pw.coalesce(verra.name, \"\") + \" \" + pw.coalesce(verra.category, \"\"))\n    )\n    projects_index = default_vector_document_index(\n        verra_docs.embedding, \n        verra_docs, \n        dimensions=384\n    )\n\n    # ---------------------------------------------------------------------------\n    # Unified RAG Vector Search Endpoint\n    # ---------------------------------------------------------------------------\n    class RetrievalQuery(pw.Schema):\n        query: str\n        top_k: int\n        collection: str  # Kept for schema compatibility, though no longer used for routing\n    \n    server = pw.io.http.PathwayWebserver(host=\"0.0.0.0\", port=8000)\n\n    news_queries, news_writer = pw.io.http.rest_connector(\n        webserver=server, \n        route=\"/news\", \n        schema=RetrievalQuery, \n        autocommit_duration_ms=100\n    )\n\n    projects_queries, projects_writer = pw.io.http.rest_connector(\n        webserver=server, \n        route=\"/projects\", \n        schema=RetrievalQuery, \n        autocommit_duration_ms=100\n    )\n\n    # Compute query embeddings for both routes\n    news_queries = news_queries.with_columns(query_embedding=embed_document(news_queries.query))\n    projects_queries = projects_queries.with_columns(query_embedding=embed_document(projects_queries.query))\n\n    news_res = news_index.query(\n        news_queries.query_embedding, \n        number_of_matches=news_queries.top_k, \n        collapse_rows=True\n    )\n    \n    projects_res = projects_index.query(\n        projects_queries.query_embedding, \n        number_of_matches=projects_queries.top_k, \n        collapse_rows=True\n    )\n\n    @pw.udf\n    def format_news_json(news_id: list, title: list, summary: list, source: list, theme: list, risk_score: list, rolling_sentiment: list) -> str:\n        import json\n        return json.dumps([news_id, title, summary, source, theme, risk_score, rolling_sentiment])\n\n    @pw.udf\n    def format_projects_json(project_id: list, name: list, country: list, vintage_year: list, price: list, available_credits: list, category: list) -> str:\n        import json\n        return json.dumps([project_id, name, country, vintage_year, price, available_credits, category])\n\n    # Format output for REST response\n    news_out = news_res.select(\n        pw.left.id,\n        result=format_news_json(\n            pw.right.news_id,\n            pw.right.title,\n            pw.right.summary,\n            pw.right.source,\n            pw.right.theme,\n            pw.right.risk_score,\n            pw.right.rolling_sentiment\n        )\n    )\n\n    projects_out = projects_res.select(\n        pw.left.id,\n        result=format_projects_json(\n            pw.right.project_id,\n            pw.right.name,\n            pw.right.country,\n            pw.right.vintage_year,\n            pw.right.price,\n            pw.right.available_credits,\n            pw.right.category\n        )\n    )\n\n    # Write responses\n    news_writer(news_out)\n    projects_writer(projects_out)\n    \n    print(\"\u2705 RAG Vector Search Endpoint running on port 8000\")\n\n    return (\n        news, finance, verra,\n        company_risk, macro_risk,\n        high_impact_company, high_impact_macro,\n    )\n"
+    }
+  ],
+  "TargetFile": "/Users/jils/Projects/final_team58/backend/carbon-intelligence/server/pipeline.py",
+  "toolAction": "Update pipeline.py",
+  "toolSummary": "Update pipeline.py"
+}
+========================================
+{
+  "Description": "Fix metadata generation",
+  "Instruction": "Remove non-existent columns from metadata functions in pipeline.py",
+  "ReplacementChunks": [
+    {
+      "AllowMultiple": false,
+      "EndLine": 817,
+      "ReplacementContent": "    @pw.udf\n    def _to_news_metadata(news_id: str, title: str, source: str, theme: str, sentiment: float) -> dict:\n        return {\n            \"collection\": \"news\",\n            \"news_id\": news_id,\n            \"title\": title,\n            \"source\": source,\n            \"theme\": theme,\n            \"sentiment_score\": sentiment\n        }\n\n    news_docs = all_enriched_news.select(\n        text=pw.coalesce(all_enriched_news.title, \"\") + \" \" + pw.coalesce(all_enriched_news.summary, \"\"),\n        metadata=_to_news_metadata(\n            pw.coalesce(all_enriched_news.news_id, \"\"),\n            pw.coalesce(all_enriched_news.title, \"\"),\n            pw.coalesce(all_enriched_news.source, \"\"),\n            pw.coalesce(all_enriched_news.theme, \"\"),\n            all_enriched_news.sentiment_score\n        )\n    )\n\n    @pw.udf\n    def _to_project_metadata(project_id: str, name: str, country: str, category: str, price: float) -> dict:\n        return {\n            \"collection\": \"projects\",\n            \"project_id\": project_id,\n            \"name\": name,\n            \"country\": country,\n            \"category\": category,\n            \"price\": price\n        }\n\n    projects_docs = verra.select(\n        text=pw.coalesce(verra.name, \"\") + \" \" + pw.coalesce(verra.category, \"\"),\n        metadata=_to_project_metadata(\n            pw.coalesce(verra.project_id, \"\"),\n            pw.coalesce(verra.name, \"\"),\n            pw.coalesce(verra.country, \"\"),\n            pw.coalesce(verra.category, \"\"),\n            verra.price\n        )\n    )",
+      "StartLine": 773,
+      "TargetContent": "    @pw.udf\n    def _to_news_metadata(news_id: str, title: str, source: str, theme: str, risk: float, sent: float) -> dict:\n        return {\n            \"collection\": \"news\",\n            \"news_id\": news_id,\n            \"title\": title,\n            \"source\": source,\n            \"theme\": theme,\n            \"risk_score\": risk,\n            \"rolling_sentiment\": sent\n        }\n\n    news_docs = all_enriched_news.select(\n        text=pw.coalesce(all_enriched_news.title, \"\") + \" \" + pw.coalesce(all_enriched_news.summary, \"\"),\n        metadata=_to_news_metadata(\n            pw.coalesce(all_enriched_news.news_id, \"\"),\n            pw.coalesce(all_enriched_news.title, \"\"),\n            pw.coalesce(all_enriched_news.source, \"\"),\n            pw.coalesce(all_enriched_news.theme, \"\"),\n            all_enriched_news.risk_score,\n            all_enriched_news.rolling_sentiment\n        )\n    )\n\n    @pw.udf\n    def _to_project_metadata(project_id: str, name: str, country: str, category: str, price: float) -> dict:\n        return {\n            \"collection\": \"projects\",\n            \"project_id\": project_id,\n            \"name\": name,\n            \"country\": country,\n            \"category\": category,\n            \"price\": price\n        }\n\n    projects_docs = verra.select(\n        text=pw.coalesce(verra.name, \"\") + \" \" + pw.coalesce(verra.category, \"\"),\n        metadata=_to_project_metadata(\n            pw.coalesce(verra.project_id, \"\"),\n            pw.coalesce(verra.name, \"\"),\n            pw.coalesce(verra.country, \"\"),\n            pw.coalesce(verra.category, \"\"),\n            verra.price\n        )\n    )"
+    }
+  ],
+  "TargetFile": "/Users/jils/Projects/final_team58/backend/carbon-intelligence/server/pipeline.py",
+  "toolAction": "Fix metadata generation",
+  "toolSummary": "Fix pipeline.py metadata UDFs"
+}
+========================================
+{
+  "Description": "Fix column names for VectorStoreServer",
+  "Instruction": "Rename text to data and metadata to _metadata in pipeline.py",
+  "ReplacementChunks": [
+    {
+      "AllowMultiple": false,
+      "EndLine": 817,
+      "ReplacementContent": "    news_docs = all_enriched_news.select(\n        data=pw.coalesce(all_enriched_news.title, \"\") + \" \" + pw.coalesce(all_enriched_news.summary, \"\"),\n        _metadata=_to_news_metadata(\n            pw.coalesce(all_enriched_news.news_id, \"\"),\n            pw.coalesce(all_enriched_news.title, \"\"),\n            pw.coalesce(all_enriched_news.source, \"\"),\n            pw.coalesce(all_enriched_news.theme, \"\"),\n            all_enriched_news.sentiment_score\n        )\n    )\n\n    @pw.udf\n    def _to_project_metadata(project_id: str, name: str, country: str, category: str, price: float) -> dict:\n        return {\n            \"collection\": \"projects\",\n            \"project_id\": project_id,\n            \"name\": name,\n            \"country\": country,\n            \"category\": category,\n            \"price\": price\n        }\n\n    projects_docs = verra.select(\n        data=pw.coalesce(verra.name, \"\") + \" \" + pw.coalesce(verra.category, \"\"),\n        _metadata=_to_project_metadata(\n            pw.coalesce(verra.project_id, \"\"),\n            pw.coalesce(verra.name, \"\"),\n            pw.coalesce(verra.country, \"\"),\n            pw.coalesce(verra.category, \"\"),\n            verra.price\n        )\n    )",
+      "StartLine": 782,
+      "TargetContent": "    news_docs = all_enriched_news.select(\n        text=pw.coalesce(all_enriched_news.title, \"\") + \" \" + pw.coalesce(all_enriched_news.summary, \"\"),\n        metadata=_to_news_metadata(\n            pw.coalesce(all_enriched_news.news_id, \"\"),\n            pw.coalesce(all_enriched_news.title, \"\"),\n            pw.coalesce(all_enriched_news.source, \"\"),\n            pw.coalesce(all_enriched_news.theme, \"\"),\n            all_enriched_news.sentiment_score\n        )\n    )\n\n    @pw.udf\n    def _to_project_metadata(project_id: str, name: str, country: str, category: str, price: float) -> dict:\n        return {\n            \"collection\": \"projects\",\n            \"project_id\": project_id,\n            \"name\": name,\n            \"country\": country,\n            \"category\": category,\n            \"price\": price\n        }\n\n    projects_docs = verra.select(\n        text=pw.coalesce(verra.name, \"\") + \" \" + pw.coalesce(verra.category, \"\"),\n        metadata=_to_project_metadata(\n            pw.coalesce(verra.project_id, \"\"),\n            pw.coalesce(verra.name, \"\"),\n            pw.coalesce(verra.country, \"\"),\n            pw.coalesce(verra.category, \"\"),\n            verra.price\n        )\n    )"
+    }
+  ],
+  "TargetFile": "/Users/jils/Projects/final_team58/backend/carbon-intelligence/server/pipeline.py",
+  "toolAction": "Fix VectorStoreServer columns",
+  "toolSummary": "Fix VectorStoreServer columns"
+}
+========================================
+{
+  "Description": "Add persistence to VectorStoreServer",
+  "Instruction": "Add cache_backend and with_cache=True to VectorStoreServer.run_server in pipeline.py",
+  "ReplacementChunks": [
+    {
+      "AllowMultiple": false,
+      "EndLine": 828,
+      "ReplacementContent": "    print(\"\u2705 RAG Vector Search Endpoint running on port 8000 via VectorStoreServer\")\n    # Start the Pathway runtime and the REST endpoints in a background thread\n    server.run_server(\n        host=\"0.0.0.0\", \n        port=8000, \n        threaded=True, \n        with_cache=True, \n        cache_backend=pw.persistence.Backend.filesystem(\"/app/pathway-cache\")\n    )\n\n    return (",
+      "StartLine": 824,
+      "TargetContent": "    print(\"\u2705 RAG Vector Search Endpoint running on port 8000 via VectorStoreServer\")\n    # Start the Pathway runtime and the REST endpoints in a background thread\n    server.run_server(host=\"0.0.0.0\", port=8000, threaded=True, with_cache=False)\n\n    return ("
+    }
+  ],
+  "TargetFile": "/Users/jils/Projects/final_team58/backend/carbon-intelligence/server/pipeline.py",
+  "toolAction": "Update pipeline.py",
+  "toolSummary": "Add cache_backend to VectorStoreServer"
+}
+========================================
+{
+  "Description": "Refactor pipeline.py to write embeddings to pgvector idempotenly",
+  "Instruction": "Replace VectorStoreServer with pw.io.postgres.read for idempotency check and pw.io.postgres.write for saving embeddings.",
+  "ReplacementChunks": [
+    {
+      "AllowMultiple": false,
+      "EndLine": 839,
+      "ReplacementContent": "    # ---------------------------------------------------------------------------\n    # RAG Retrieval - Write Embeddings to pgvector (Idempotent)\n    # ---------------------------------------------------------------------------\n    \n    # 1. Read existing embedding IDs from Postgres to avoid re-embedding historical data\n    # Mode is static so it only runs once at startup\n    existing_news_embeddings = pw.io.postgres.read(\n        postgres_settings,\n        query=\"SELECT id, model_version FROM news_embeddings\",\n        mode=\"static\"\n    )\n    \n    existing_project_embeddings = pw.io.postgres.read(\n        postgres_settings,\n        query=\"SELECT id, model_version FROM project_embeddings\",\n        mode=\"static\"\n    )\n    \n    MODEL_VERSION = \"all-MiniLM-L6-v2\"\n    \n    # 2. Filter news: only embed if ID does not exist or model version is different\n    # We join on news_id = id\n    news_with_existing = all_enriched_news.join_left(\n        existing_news_embeddings,\n        all_enriched_news.news_id == existing_news_embeddings.id\n    )\n    \n    news_to_embed = news_with_existing.filter(\n        pw.is_none(news_with_existing.right.id) | \n        (news_with_existing.right.model_version != MODEL_VERSION)\n    ).select(\n        id=news_with_existing.left.news_id,\n        title=news_with_existing.left.title,\n        body=pw.coalesce(news_with_existing.left.summary, \"\"),  # Fallback to summary\n        source=news_with_existing.left.source,\n        ticker=news_with_existing.left.ticker,\n        classification=news_with_existing.left.classification,\n        date=pw.coalesce(news_with_existing.left.date, news_with_existing.left.published),\n        link=news_with_existing.left.link\n    )\n    \n    news_embeddings = news_to_embed.select(\n        *pw.this,\n        model_version=MODEL_VERSION,\n        embedding=embed_document(pw.coalesce(pw.this.title, \"\") + \" \" + pw.coalesce(pw.this.body, \"\"))\n    )\n    \n    # 3. Filter projects\n    projects_with_existing = verra.join_left(\n        existing_project_embeddings,\n        verra.project_id == existing_project_embeddings.id\n    )\n    \n    projects_to_embed = projects_with_existing.filter(\n        pw.is_none(projects_with_existing.right.id) | \n        (projects_with_existing.right.model_version != MODEL_VERSION)\n    ).select(\n        id=projects_with_existing.left.project_id,\n        project_name=projects_with_existing.left.name,\n        description=projects_with_existing.left.description,\n        developer=pw.coalesce(projects_with_existing.left.developer, \"\"), # Fallback if missing\n        registry=pw.coalesce(projects_with_existing.left.registry_status, \"\"),\n        methodology=projects_with_existing.left.methodology,\n        sdgs=pw.coalesce(projects_with_existing.left.category, \"\"),\n        country=projects_with_existing.left.country,\n        vintage=projects_with_existing.left.vintage,\n        price=projects_with_existing.left.price,\n        available_credits=projects_with_existing.left.available_credits,\n        category=projects_with_existing.left.category\n    )\n    \n    project_embeddings = projects_to_embed.select(\n        *pw.this,\n        model_version=MODEL_VERSION,\n        embedding=embed_document(pw.coalesce(pw.this.project_name, \"\") + \" \" + pw.coalesce(pw.this.description, \"\") + \" \" + pw.coalesce(pw.this.category, \"\"))\n    )\n    \n    # 4. Write embeddings to PostgreSQL\n    pw.io.postgres.write(\n        news_embeddings,\n        postgres_settings,\n        table_name=\"news_embeddings\",\n        output_table_type=\"snapshot\",\n        primary_key=[news_embeddings.id]\n    )\n    \n    pw.io.postgres.write(\n        project_embeddings,\n        postgres_settings,\n        table_name=\"project_embeddings\",\n        output_table_type=\"snapshot\",\n        primary_key=[project_embeddings.id]\n    )\n    \n    print(\"\u2705 RAG Embeddings connected to pgvector\")\n    \n    # Run the Pipeline\n    pw.run(threaded=True)\n    \n    return (",
+      "StartLine": 768,
+      "TargetContent": "    # ---------------------------------------------------------------------------\n    # RAG Retrieval - Vector Index Server (Pathway Native)\n    # ---------------------------------------------------------------------------\n    from pathway.xpacks.llm.vector_store import VectorStoreServer\n\n    @pw.udf\n    def _to_news_metadata(news_id: str, title: str, source: str, theme: str, sentiment: float) -> dict:\n        return {\n            \"collection\": \"news\",\n            \"news_id\": news_id,\n            \"title\": title,\n            \"source\": source,\n            \"theme\": theme,\n            \"sentiment_score\": sentiment\n        }\n\n    news_docs = all_enriched_news.select(\n        data=pw.coalesce(all_enriched_news.title, \"\") + \" \" + pw.coalesce(all_enriched_news.summary, \"\"),\n        _metadata=_to_news_metadata(\n            pw.coalesce(all_enriched_news.news_id, \"\"),\n            pw.coalesce(all_enriched_news.title, \"\"),\n            pw.coalesce(all_enriched_news.source, \"\"),\n            pw.coalesce(all_enriched_news.theme, \"\"),\n            all_enriched_news.sentiment_score\n        )\n    )\n\n    @pw.udf\n    def _to_project_metadata(project_id: str, name: str, country: str, category: str, price: float) -> dict:\n        return {\n            \"collection\": \"projects\",\n            \"project_id\": project_id,\n            \"name\": name,\n            \"country\": country,\n            \"category\": category,\n            \"price\": price\n        }\n\n    projects_docs = verra.select(\n        data=pw.coalesce(verra.name, \"\") + \" \" + pw.coalesce(verra.category, \"\"),\n        _metadata=_to_project_metadata(\n            pw.coalesce(verra.project_id, \"\"),\n            pw.coalesce(verra.name, \"\"),\n            pw.coalesce(verra.country, \"\"),\n            pw.coalesce(verra.category, \"\"),\n            verra.price\n        )\n    )\n\n    # VectorStoreServer natively manages exactly-once embedding using the UDF\n    server = VectorStoreServer(\n        news_docs,\n        projects_docs,\n        embedder=embed_document\n    )\n\n    print(\"\u2705 RAG Vector Search Endpoint running on port 8000 via VectorStoreServer\")\n    # Start the Pathway runtime and the REST endpoints in a background thread\n    server.run_server(\n        host=\"0.0.0.0\", \n        port=8000, \n        threaded=True, \n        with_cache=True, \n        cache_backend=pw.persistence.Backend.filesystem(\"/app/pathway-cache\")\n    )\n\n    return ("
+    }
+  ],
+  "TargetFile": "/Users/jils/Projects/final_team58/backend/carbon-intelligence/server/pipeline.py",
+  "toolAction": "Refactor pipeline.py",
+  "toolSummary": "Refactor pipeline.py to write to pgvector"
+}
+========================================
+{
+  "Description": "Fix pathway postgres read error by using a python side dict for idempotency",
+  "Instruction": "Replace pw.io.postgres.read with a psycopg2 fetch into a dictionary, and use a UDF to filter rows before embedding.",
+  "ReplacementChunks": [
+    {
+      "AllowMultiple": false,
+      "EndLine": 860,
+      "ReplacementContent": "    # ---------------------------------------------------------------------------\n    # RAG Retrieval - Write Embeddings to pgvector (Idempotent)\n    # ---------------------------------------------------------------------------\n    MODEL_VERSION = \"all-MiniLM-L6-v2\"\n\n    # 1. Fetch existing embedding IDs from Postgres into memory BEFORE starting the pipeline\n    # This completely avoids re-embedding historical data without needing pw.io.postgres.read\n    import psycopg2\n    \n    existing_news_versions = {}\n    existing_project_versions = {}\n    \n    try:\n        print(\"Fetching existing vector cache from pgvector...\")\n        conn = psycopg2.connect(\n            host=postgres_settings[\"host\"],\n            port=postgres_settings[\"port\"],\n            dbname=postgres_settings[\"dbname\"],\n            user=postgres_settings[\"user\"],\n            password=postgres_settings[\"password\"]\n        )\n        with conn.cursor() as cur:\n            # We ignore errors if tables don't exist yet (e.g. first run)\n            try:\n                cur.execute(\"SELECT id, model_version FROM news_embeddings;\")\n                for row in cur.fetchall():\n                    existing_news_versions[row[0]] = row[1]\n                \n                cur.execute(\"SELECT id, model_version FROM project_embeddings;\")\n                for row in cur.fetchall():\n                    existing_project_versions[row[0]] = row[1]\n            except Exception as e:\n                print(f\"Vector tables might not exist yet, cache is empty. Details: {e}\")\n                conn.rollback()\n        conn.close()\n    except Exception as e:\n        print(f\"Failed to connect to Postgres for vector cache: {e}\")\n\n    print(f\"Found {len(existing_news_versions)} existing news vectors and {len(existing_project_versions)} project vectors.\")\n\n    # UDFs to check if we need to embed\n    @pw.udf\n    def news_needs_embedding(doc_id: str) -> bool:\n        if doc_id in existing_news_versions:\n            return existing_news_versions[doc_id] != MODEL_VERSION\n        return True\n\n    @pw.udf\n    def project_needs_embedding(doc_id: str) -> bool:\n        if doc_id in existing_project_versions:\n            return existing_project_versions[doc_id] != MODEL_VERSION\n        return True\n\n    # 2. Filter news\n    news_to_embed = all_enriched_news.filter(news_needs_embedding(all_enriched_news.news_id))\n    \n    news_embeddings = news_to_embed.select(\n        id=pw.this.news_id,\n        title=pw.this.title,\n        body=pw.coalesce(pw.this.summary, \"\"),\n        source=pw.this.source,\n        ticker=pw.this.ticker,\n        classification=pw.this.classification,\n        date=pw.coalesce(pw.this.date, pw.this.published),\n        link=pw.this.link,\n        model_version=MODEL_VERSION,\n        embedding=embed_document(pw.coalesce(pw.this.title, \"\") + \" \" + pw.coalesce(pw.this.summary, \"\"))\n    )\n    \n    # 3. Filter projects\n    projects_to_embed = verra.filter(project_needs_embedding(verra.project_id))\n    \n    project_embeddings = projects_to_embed.select(\n        id=pw.this.project_id,\n        project_name=pw.this.name,\n        description=pw.this.description,\n        developer=pw.coalesce(pw.this.developer, \"\"),\n        registry=pw.coalesce(pw.this.registry_status, \"\"),\n        methodology=pw.this.methodology,\n        sdgs=pw.coalesce(pw.this.category, \"\"),\n        country=pw.this.country,\n        vintage=pw.this.vintage,\n        price=pw.this.price,\n        available_credits=pw.this.available_credits,\n        category=pw.this.category,\n        model_version=MODEL_VERSION,\n        embedding=embed_document(pw.coalesce(pw.this.name, \"\") + \" \" + pw.coalesce(pw.this.description, \"\") + \" \" + pw.coalesce(pw.this.category, \"\"))\n    )\n    \n    # 4. Write embeddings to PostgreSQL\n    pw.io.postgres.write(\n        news_embeddings,\n        postgres_settings,\n        table_name=\"news_embeddings\",\n        output_table_type=\"snapshot\",\n        primary_key=[news_embeddings.id]\n    )\n    \n    pw.io.postgres.write(\n        project_embeddings,\n        postgres_settings,\n        table_name=\"project_embeddings\",\n        output_table_type=\"snapshot\",\n        primary_key=[project_embeddings.id]\n    )\n    \n    print(\"\u2705 RAG Embeddings connected to pgvector\")\n    \n    # Run the Pipeline\n    pw.run(threaded=True)\n    \n    return (",
+      "StartLine": 768,
+      "TargetContent": "    # ---------------------------------------------------------------------------\n    # RAG Retrieval - Write Embeddings to pgvector (Idempotent)\n    # ---------------------------------------------------------------------------\n    \n    # 1. Read existing embedding IDs from Postgres to avoid re-embedding historical data\n    # Mode is static so it only runs once at startup\n    existing_news_embeddings = pw.io.postgres.read(\n        postgres_settings,\n        query=\"SELECT id, model_version FROM news_embeddings\",\n        mode=\"static\"\n    )\n    \n    existing_project_embeddings = pw.io.postgres.read(\n        postgres_settings,\n        query=\"SELECT id, model_version FROM project_embeddings\",\n        mode=\"static\"\n    )\n    \n    MODEL_VERSION = \"all-MiniLM-L6-v2\"\n    \n    # 2. Filter news: only embed if ID does not exist or model version is different\n    # We join on news_id = id\n    news_with_existing = all_enriched_news.join_left(\n        existing_news_embeddings,\n        all_enriched_news.news_id == existing_news_embeddings.id\n    )\n    \n    news_to_embed = news_with_existing.filter(\n        pw.is_none(news_with_existing.right.id) | \n        (news_with_existing.right.model_version != MODEL_VERSION)\n    ).select(\n        id=news_with_existing.left.news_id,\n        title=news_with_existing.left.title,\n        body=pw.coalesce(news_with_existing.left.summary, \"\"),  # Fallback to summary\n        source=news_with_existing.left.source,\n        ticker=news_with_existing.left.ticker,\n        classification=news_with_existing.left.classification,\n        date=pw.coalesce(news_with_existing.left.date, news_with_existing.left.published),\n        link=news_with_existing.left.link\n    )\n    \n    news_embeddings = news_to_embed.select(\n        *pw.this,\n        model_version=MODEL_VERSION,\n        embedding=embed_document(pw.coalesce(pw.this.title, \"\") + \" \" + pw.coalesce(pw.this.body, \"\"))\n    )\n    \n    # 3. Filter projects\n    projects_with_existing = verra.join_left(\n        existing_project_embeddings,\n        verra.project_id == existing_project_embeddings.id\n    )\n    \n    projects_to_embed = projects_with_existing.filter(\n        pw.is_none(projects_with_existing.right.id) | \n        (projects_with_existing.right.model_version != MODEL_VERSION)\n    ).select(\n        id=projects_with_existing.left.project_id,\n        project_name=projects_with_existing.left.name,\n        description=projects_with_existing.left.description,\n        developer=pw.coalesce(projects_with_existing.left.developer, \"\"), # Fallback if missing\n        registry=pw.coalesce(projects_with_existing.left.registry_status, \"\"),\n        methodology=projects_with_existing.left.methodology,\n        sdgs=pw.coalesce(projects_with_existing.left.category, \"\"),\n        country=projects_with_existing.left.country,\n        vintage=projects_with_existing.left.vintage,\n        price=projects_with_existing.left.price,\n        available_credits=projects_with_existing.left.available_credits,\n        category=projects_with_existing.left.category\n    )\n    \n    project_embeddings = projects_to_embed.select(\n        *pw.this,\n        model_version=MODEL_VERSION,\n        embedding=embed_document(pw.coalesce(pw.this.project_name, \"\") + \" \" + pw.coalesce(pw.this.description, \"\") + \" \" + pw.coalesce(pw.this.category, \"\"))\n    )\n    \n    # 4. Write embeddings to PostgreSQL\n    pw.io.postgres.write(\n        news_embeddings,\n        postgres_settings,\n        table_name=\"news_embeddings\",\n        output_table_type=\"snapshot\",\n        primary_key=[news_embeddings.id]\n    )\n    \n    pw.io.postgres.write(\n        project_embeddings,\n        postgres_settings,\n        table_name=\"project_embeddings\",\n        output_table_type=\"snapshot\",\n        primary_key=[project_embeddings.id]\n    )\n    \n    print(\"\u2705 RAG Embeddings connected to pgvector\")\n    \n    # Run the Pipeline\n    pw.run(threaded=True)\n    \n    return ("
+    }
+  ],
+  "TargetFile": "/Users/jils/Projects/final_team58/backend/carbon-intelligence/server/pipeline.py",
+  "toolAction": "Fix pipeline.py crash",
+  "toolSummary": "Refactor idempotency check to avoid pw.io.postgres.read"
+}
+========================================
+{
+  "Description": "Fix database and column errors in pipeline.py",
+  "Instruction": "Change carbon_serving to carbon_intel and fix pw.this.date to pw.this.published",
+  "ReplacementChunks": [
+    {
+      "AllowMultiple": false,
+      "EndLine": 644,
+      "ReplacementContent": "    postgres_settings = {\n        \"host\": \"postgres\",\n        \"port\": \"5432\",\n        \"dbname\": \"carbon_intel\",\n        \"user\": \"carbon\",\n        \"password\": \"carbonpw\",",
+      "StartLine": 640,
+      "TargetContent": "    postgres_settings = {\n        \"host\": \"postgres\",\n        \"port\": \"5432\",\n        \"dbname\": \"carbon_serving\",\n        \"user\": \"carbon\",\n        \"password\": \"carbonpw\","
+    },
+    {
+      "AllowMultiple": false,
+      "EndLine": 821,
+      "ReplacementContent": "        source=pw.this.source,\n        ticker=pw.this.ticker,\n        classification=pw.this.classification,\n        date=pw.this.published,\n        link=pw.this.link,",
+      "StartLine": 817,
+      "TargetContent": "        source=pw.this.source,\n        ticker=pw.this.ticker,\n        classification=pw.this.classification,\n        date=pw.coalesce(pw.this.date, pw.this.published),\n        link=pw.this.link,"
+    }
+  ],
+  "TargetFile": "/Users/jils/Projects/final_team58/backend/carbon-intelligence/server/pipeline.py",
+  "toolAction": "Fix pipeline.py",
+  "toolSummary": "Fix database and column errors in pipeline.py"
+}
+========================================
+{
+  "Description": "Update pipeline.py to use news_id and project_id instead of id",
+  "Instruction": "Change id=... to news_id=... and project_id=... and update the sql queries fetching the cache",
+  "ReplacementChunks": [
+    {
+      "AllowMultiple": false,
+      "EndLine": 787,
+      "ReplacementContent": "            try:\n                cur.execute(\"SELECT news_id, model_version FROM news_embeddings;\")\n                for row in cur.fetchall():\n                    existing_news_versions[row[0]] = row[1]\n                \n                cur.execute(\"SELECT project_id, model_version FROM project_embeddings;\")\n                for row in cur.fetchall():\n                    existing_project_versions[row[0]] = row[1]\n            except Exception as e:",
+      "StartLine": 779,
+      "TargetContent": "            try:\n                cur.execute(\"SELECT id, model_version FROM news_embeddings;\")\n                for row in cur.fetchall():\n                    existing_news_versions[row[0]] = row[1]\n                \n                cur.execute(\"SELECT id, model_version FROM project_embeddings;\")\n                for row in cur.fetchall():\n                    existing_project_versions[row[0]] = row[1]\n            except Exception as e:"
+    },
+    {
+      "AllowMultiple": false,
+      "EndLine": 821,
+      "ReplacementContent": "    news_embeddings = news_to_embed.select(\n        news_id=pw.this.news_id,\n        title=pw.this.title,",
+      "StartLine": 819,
+      "TargetContent": "    news_embeddings = news_to_embed.select(\n        id=pw.this.news_id,\n        title=pw.this.title,"
+    },
+    {
+      "AllowMultiple": false,
+      "EndLine": 835,
+      "ReplacementContent": "    project_embeddings = projects_to_embed.select(\n        project_id=pw.this.project_id,\n        project_name=pw.this.name,",
+      "StartLine": 833,
+      "TargetContent": "    project_embeddings = projects_to_embed.select(\n        id=pw.this.project_id,\n        project_name=pw.this.name,"
+    },
+    {
+      "AllowMultiple": false,
+      "EndLine": 857,
+      "ReplacementContent": "    pw.io.postgres.write(\n        news_embeddings,\n        postgres_settings,\n        table_name=\"news_embeddings\",\n        output_table_type=\"snapshot\",\n        primary_key=[news_embeddings.news_id]\n    )\n    \n    pw.io.postgres.write(\n        project_embeddings,\n        postgres_settings,\n        table_name=\"project_embeddings\",\n        output_table_type=\"snapshot\",\n        primary_key=[project_embeddings.project_id]\n    )",
+      "StartLine": 849,
+      "TargetContent": "    pw.io.postgres.write(\n        news_embeddings,\n        postgres_settings,\n        table_name=\"news_embeddings\",\n        output_table_type=\"snapshot\",\n        primary_key=[news_embeddings.id]\n    )\n    \n    pw.io.postgres.write(\n        project_embeddings,\n        postgres_settings,\n        table_name=\"project_embeddings\",\n        output_table_type=\"snapshot\",\n        primary_key=[project_embeddings.id]\n    )"
+    }
+  ],
+  "TargetFile": "/Users/jils/Projects/final_team58/backend/carbon-intelligence/server/pipeline.py",
+  "toolAction": "Update pipeline.py",
+  "toolSummary": "Fix id column name usage in pipeline.py"
+}
+========================================
+{
+  "Description": "Fix missing columns in verra pipeline and serving table output",
+  "Instruction": "Add missing columns to verra select and fix the projects serving output and embedding outputs.",
+  "ReplacementChunks": [
+    {
+      "AllowMultiple": false,
+      "EndLine": 480,
+      "ReplacementContent": "    verra = verra_raw.filter(pw.this.payload[\"after\"].is_not_none()).select(\n        project_id     = pw.this.payload[\"after\"][\"project_id\"].as_str(),\n        project_name   = parse_opt_str(pw.this.payload[\"after\"][\"project_name\"]),\n        description    = parse_opt_str(pw.this.payload[\"after\"][\"description\"]),\n        methodology    = parse_opt_str(pw.this.payload[\"after\"][\"methodology\"]),\n        registry_status = parse_opt_str(pw.this.payload[\"after\"][\"registry_status\"]),",
+      "StartLine": 478,
+      "TargetContent": "    verra = verra_raw.filter(pw.this.payload[\"after\"].is_not_none()).select(\n        project_id     = pw.this.payload[\"after\"][\"project_id\"].as_str(),\n        project_name   = parse_opt_str(pw.this.payload[\"after\"][\"project_name\"]),"
+    },
+    {
+      "AllowMultiple": false,
+      "EndLine": 745,
+      "ReplacementContent": "    verra_serving = verra.select(\n        project_id = pw.this.project_id,\n        name = pw.this.project_name,\n        country = pw.this.country,\n        vintage_year = pw.this.vintage,\n        price = pw.this.price,\n        available_credits = pw.this.available_credits,\n        category = pw.this.category\n    ).filter(pw.this.project_id.is_not_none())\n    pw.io.postgres.write(\n        verra_serving, \n        postgres_settings, \n        table_name=\"pathway_projects\", \n        output_table_type=\"snapshot\", \n        primary_key=[verra_serving.project_id]\n    )",
+      "StartLine": 729,
+      "TargetContent": "    verra = verra.select(\n        project_id = pw.this.project_id,\n        name = pw.this.project_name,\n        country = pw.this.country,\n        vintage_year = pw.this.vintage,\n        price = pw.this.price,\n        available_credits = pw.this.available_credits,\n        category = pw.this.category\n    ).filter(pw.this.project_id.is_not_none())\n    pw.io.postgres.write(\n        verra, \n        postgres_settings, \n        table_name=\"projects\", \n        output_table_type=\"snapshot\", \n        primary_key=[verra.project_id]\n    )"
+    },
+    {
+      "AllowMultiple": false,
+      "EndLine": 843,
+      "ReplacementContent": "    project_embeddings = projects_to_embed.select(\n        project_id=pw.this.project_id,\n        project_name=pw.this.project_name,\n        description=pw.coalesce(pw.this.description, \"\"),\n        developer=\"\",\n        registry=pw.coalesce(pw.this.registry_status, \"\"),\n        methodology=pw.coalesce(pw.this.methodology, \"\"),\n        sdgs=pw.coalesce(pw.this.category, \"\"),",
+      "StartLine": 835,
+      "TargetContent": "    project_embeddings = projects_to_embed.select(\n        project_id=pw.this.project_id,\n        project_name=pw.this.name,\n        description=pw.this.description,\n        developer=pw.coalesce(pw.this.developer, \"\"),\n        registry=pw.coalesce(pw.this.registry_status, \"\"),\n        methodology=pw.this.methodology,\n        sdgs=pw.coalesce(pw.this.category, \"\"),"
+    }
+  ],
+  "TargetFile": "/Users/jils/Projects/final_team58/backend/carbon-intelligence/server/pipeline.py",
+  "toolAction": "Fix verra pipeline.py",
+  "toolSummary": "Fix missing verra columns in pipeline.py"
+}
+========================================
+{
+  "Description": "Fix column name in embedding string",
+  "Instruction": "Change pw.this.name to pw.this.project_name inside embed_document",
+  "ReplacementChunks": [
+    {
+      "AllowMultiple": false,
+      "EndLine": 854,
+      "ReplacementContent": "        embedding=embed_document(pw.coalesce(pw.this.project_name, \"\") + \" \" + pw.coalesce(pw.this.description, \"\") + \" \" + pw.coalesce(pw.this.category, \"\"))",
+      "StartLine": 852,
+      "TargetContent": "        embedding=embed_document(pw.coalesce(pw.this.name, \"\") + \" \" + pw.coalesce(pw.this.description, \"\") + \" \" + pw.coalesce(pw.this.category, \"\"))"
+    }
+  ],
+  "TargetFile": "/Users/jils/Projects/final_team58/backend/carbon-intelligence/server/pipeline.py",
+  "toolAction": "Fix column name in pipeline.py",
+  "toolSummary": "Fix pw.this.name to pw.this.project_name in embed_document"
+}
+========================================
+{
+  "Description": "Fix nullable primary key issue in postgres write",
+  "Instruction": "Add is_not_none filter to the tables before writing them to postgres",
+  "ReplacementChunks": [
+    {
+      "AllowMultiple": false,
+      "EndLine": 833,
+      "ReplacementContent": "        classification=pw.this.classification,\n        date=pw.this.published,\n        link=pw.this.link,\n        model_version=MODEL_VERSION,\n        embedding=embed_document(pw.coalesce(pw.this.title, \"\") + \" \" + pw.coalesce(pw.this.summary, \"\"))\n    ).filter(pw.this.news_id.is_not_none())",
+      "StartLine": 828,
+      "TargetContent": "        classification=pw.this.classification,\n        date=pw.this.published,\n        link=pw.this.link,\n        model_version=MODEL_VERSION,\n        embedding=embed_document(pw.coalesce(pw.this.title, \"\") + \" \" + pw.coalesce(pw.this.summary, \"\"))\n    )"
+    },
+    {
+      "AllowMultiple": false,
+      "EndLine": 856,
+      "ReplacementContent": "        category=pw.this.category,\n        model_version=MODEL_VERSION,\n        embedding=embed_document(pw.coalesce(pw.this.project_name, \"\") + \" \" + pw.coalesce(pw.this.description, \"\") + \" \" + pw.coalesce(pw.this.category, \"\"))\n    ).filter(pw.this.project_id.is_not_none())",
+      "StartLine": 853,
+      "TargetContent": "        category=pw.this.category,\n        model_version=MODEL_VERSION,\n        embedding=embed_document(pw.coalesce(pw.this.project_name, \"\") + \" \" + pw.coalesce(pw.this.description, \"\") + \" \" + pw.coalesce(pw.this.category, \"\"))\n    )"
+    }
+  ],
+  "TargetFile": "/Users/jils/Projects/final_team58/backend/carbon-intelligence/server/pipeline.py",
+  "toolAction": "Fix nullable key in pipeline.py",
+  "toolSummary": "Filter out None keys before Postgres write"
+}
+========================================
+{
+  "Description": "Remove pw.run() from pipeline.py",
+  "Instruction": "Remove pw.run(threaded=True) since grpc_server.py handles running the pipeline",
+  "ReplacementChunks": [
+    {
+      "AllowMultiple": false,
+      "EndLine": 881,
+      "ReplacementContent": "    print(\"\u2705 RAG Embeddings connected to pgvector\")\n    \n    return (",
+      "StartLine": 877,
+      "TargetContent": "    print(\"\u2705 RAG Embeddings connected to pgvector\")\n    \n    # Run the Pipeline\n    pw.run(threaded=True)\n    \n    return ("
+    }
+  ],
+  "TargetFile": "/Users/jils/Projects/final_team58/backend/carbon-intelligence/server/pipeline.py",
+  "toolAction": "Remove pw.run()",
+  "toolSummary": "Remove pw.run from pipeline.py"
+}
+========================================
+{
+  "Description": "Fix columns in verra serving output",
+  "Instruction": "Update verra_serving select to match the postgres pathway_projects schema",
+  "ReplacementChunks": [
+    {
+      "AllowMultiple": false,
+      "EndLine": 734,
+      "ReplacementContent": "    verra_serving = verra.select(\n        project_id = pw.this.project_id,\n        project_name = pw.this.project_name,\n        country = pw.this.country,\n        vintage = pw.this.vintage,\n        registry_status = pw.this.registry_status,\n        supply = pw.this.available_credits",
+      "StartLine": 728,
+      "TargetContent": "    verra_serving = verra.select(\n        project_id = pw.this.project_id,\n        name = pw.this.project_name,\n        country = pw.this.country,\n        vintage_year = pw.this.vintage,\n        price = pw.this.price,\n        available_credits = pw.this.available_credits,\n        category = pw.this.category"
+    }
+  ],
+  "TargetFile": "/Users/jils/Projects/final_team58/backend/carbon-intelligence/server/pipeline.py",
+  "toolAction": "Fix pipeline.py",
+  "toolSummary": "Fix column mismatch in pathway_projects output"
+}
+========================================
+{
+  "Description": "Cast supply to float in verra_serving",
+  "Instruction": "Update verra_serving to cast available_credits to float so it matches PostgreSQL float8 type",
+  "ReplacementChunks": [
+    {
+      "AllowMultiple": false,
+      "EndLine": 736,
+      "ReplacementContent": "        vintage = pw.this.vintage,\n        registry_status = pw.this.registry_status,\n        supply = pw.cast(float, pw.this.available_credits)\n    ).filter(pw.this.project_id.is_not_none())",
+      "StartLine": 733,
+      "TargetContent": "        vintage = pw.this.vintage,\n        registry_status = pw.this.registry_status,\n        supply = pw.this.available_credits\n    ).filter(pw.this.project_id.is_not_none())"
+    }
+  ],
+  "TargetFile": "/Users/jils/Projects/final_team58/backend/carbon-intelligence/server/pipeline.py",
+  "toolAction": "Update verra_serving",
+  "toolSummary": "Cast supply column to float"
+}
+========================================
+{
+  "Description": "Remove pw.cast for supply",
+  "Instruction": "Remove the float cast since the DB column is now INT",
+  "ReplacementChunks": [
+    {
+      "AllowMultiple": false,
+      "EndLine": 739,
+      "ReplacementContent": "        country = pw.this.country,\n        vintage = pw.this.vintage,\n        registry_status = pw.this.registry_status,\n        supply = pw.this.available_credits\n    ).filter(pw.this.project_id.is_not_none())",
+      "StartLine": 735,
+      "TargetContent": "        country = pw.this.country,\n        vintage = pw.this.vintage,\n        registry_status = pw.this.registry_status,\n        supply = pw.cast(float, pw.this.available_credits)\n    ).filter(pw.this.project_id.is_not_none())"
+    }
+  ],
+  "TargetFile": "/Users/jils/Projects/final_team58/backend/carbon-intelligence/server/pipeline.py",
+  "toolAction": "Revert cast",
+  "toolSummary": "Remove float cast on supply column"
+}
+========================================
+{
+  "Description": "Fix columns in all_high_impact_with_id",
+  "Instruction": "Explicitly select columns matching the postgres high_impact_events schema",
+  "ReplacementChunks": [
+    {
+      "AllowMultiple": false,
+      "EndLine": 757,
+      "ReplacementContent": "    all_high_impact_with_id = all_high_impact.select(\n        id = pw.coalesce(pw.this.ticker, pw.this.theme),\n        event_type = pw.this.event_type,\n        ticker = pw.this.ticker,\n        theme = pw.this.theme,\n        classification = pw.this.classification,\n        risk_score = pw.this.risk_score,\n        confidence = pw.this.confidence,\n        rolling_sentiment = pw.this.rolling_sentiment,\n        velocity = pw.this.velocity,\n        article_count = pw.this.article_count,\n        source_count = pw.this.source_count,\n        headline_sample = pw.this.headline_sample\n    )\n    all_high_impact_with_id = all_high_impact_with_id.filter(all_high_impact_with_id.id.is_not_none())\n    \n    pw.io.postgres.write(\n        all_high_impact_with_id, \n        postgres_settings, \n        table_name=\"high_impact_events\", \n        output_table_type=\"snapshot\", \n        primary_key=[all_high_impact_with_id.id]\n    )",
+      "StartLine": 746,
+      "TargetContent": "    # We need a stable event_id. all_high_impact doesn't have event_id yet. \n    # Let's add it.\n    all_high_impact_with_id = all_high_impact.select(\n        *pw.this,\n        event_id = pw.coalesce(pw.this.ticker, pw.this.theme)\n    )\n    all_high_impact_with_id = all_high_impact_with_id.filter(all_high_impact_with_id.event_id.is_not_none())\n    \n    pw.io.postgres.write(\n        all_high_impact_with_id, \n        postgres_settings, \n        table_name=\"high_impact_events\", \n        output_table_type=\"snapshot\", \n        primary_key=[all_high_impact_with_id.event_id]\n    )"
+    }
+  ],
+  "TargetFile": "/Users/jils/Projects/final_team58/backend/carbon-intelligence/server/pipeline.py",
+  "toolAction": "Fix high_impact schema",
+  "toolSummary": "Fix schema for high_impact_events write"
+}
+========================================
+{
+  "Description": "Fix id column name",
+  "Instruction": "Rename id to event_id in all_high_impact_with_id.select() because pathway does not allow columns named id",
+  "ReplacementChunks": [
+    {
+      "AllowMultiple": false,
+      "EndLine": 764,
+      "ReplacementContent": "    all_high_impact_with_id = all_high_impact.select(\n        event_id = pw.coalesce(pw.this.ticker, pw.this.theme),\n        event_type = pw.this.event_type,\n        ticker = pw.this.ticker,\n        theme = pw.this.theme,\n        classification = pw.this.classification,\n        risk_score = pw.this.risk_score,\n        confidence = pw.this.confidence,\n        rolling_sentiment = pw.this.rolling_sentiment,\n        velocity = pw.this.velocity,\n        article_count = pw.this.article_count,\n        source_count = pw.this.source_count,\n        headline_sample = pw.this.headline_sample\n    )\n    all_high_impact_with_id = all_high_impact_with_id.filter(all_high_impact_with_id.event_id.is_not_none())\n    \n    pw.io.postgres.write(\n        all_high_impact_with_id, \n        postgres_settings, \n        table_name=\"high_impact_events\", \n        output_table_type=\"snapshot\", \n        primary_key=[all_high_impact_with_id.event_id]\n    )",
+      "StartLine": 748,
+      "TargetContent": "    all_high_impact_with_id = all_high_impact.select(\n        id = pw.coalesce(pw.this.ticker, pw.this.theme),\n        event_type = pw.this.event_type,\n        ticker = pw.this.ticker,\n        theme = pw.this.theme,\n        classification = pw.this.classification,\n        risk_score = pw.this.risk_score,\n        confidence = pw.this.confidence,\n        rolling_sentiment = pw.this.rolling_sentiment,\n        velocity = pw.this.velocity,\n        article_count = pw.this.article_count,\n        source_count = pw.this.source_count,\n        headline_sample = pw.this.headline_sample\n    )\n    all_high_impact_with_id = all_high_impact_with_id.filter(all_high_impact_with_id.id.is_not_none())\n    \n    pw.io.postgres.write(\n        all_high_impact_with_id, \n        postgres_settings, \n        table_name=\"high_impact_events\", \n        output_table_type=\"snapshot\", \n        primary_key=[all_high_impact_with_id.id]\n    )"
+    }
+  ],
+  "TargetFile": "/Users/jils/Projects/final_team58/backend/carbon-intelligence/server/pipeline.py",
+  "toolAction": "Fix id column name",
+  "toolSummary": "Rename id to event_id in pipeline.py"
+}
+========================================
+{
+  "Description": "Add init_mode to writes",
+  "Instruction": "Add init_mode='create_if_not_exists' to all pw.io.postgres.write calls in pipeline.py so tables are created automatically",
+  "ReplacementChunks": [
+    {
+      "AllowMultiple": false,
+      "EndLine": 645,
+      "ReplacementContent": "    pw.io.postgres.write(\n        all_enriched_news, \n        postgres_settings, \n        table_name=\"enriched_news\", \n        output_table_type=\"snapshot\", \n        primary_key=[all_enriched_news.news_id],\n        init_mode=\"create_if_not_exists\"\n    )",
+      "StartLine": 639,
+      "TargetContent": "    pw.io.postgres.write(\n        all_enriched_news, \n        postgres_settings, \n        table_name=\"enriched_news\", \n        output_table_type=\"snapshot\", \n        primary_key=[all_enriched_news.news_id]\n    )"
+    },
+    {
+      "AllowMultiple": false,
+      "EndLine": 686,
+      "ReplacementContent": "    pw.io.postgres.write(\n        companies, \n        postgres_settings, \n        table_name=\"companies\", \n        output_table_type=\"snapshot\", \n        primary_key=[companies.ticker],\n        init_mode=\"create_if_not_exists\"\n    )",
+      "StartLine": 680,
+      "TargetContent": "    pw.io.postgres.write(\n        companies, \n        postgres_settings, \n        table_name=\"companies\", \n        output_table_type=\"snapshot\", \n        primary_key=[companies.ticker]\n    )"
+    },
+    {
+      "AllowMultiple": false,
+      "EndLine": 713,
+      "ReplacementContent": "    pw.io.postgres.write(\n        macro_risk, \n        postgres_settings, \n        table_name=\"macro_trends\", \n        output_table_type=\"snapshot\", \n        primary_key=[macro_risk.theme],\n        init_mode=\"create_if_not_exists\"\n    )",
+      "StartLine": 707,
+      "TargetContent": "    pw.io.postgres.write(\n        macro_risk, \n        postgres_settings, \n        table_name=\"macro_trends\", \n        output_table_type=\"snapshot\", \n        primary_key=[macro_risk.theme]\n    )"
+    }
+  ],
+  "TargetFile": "/Users/jils/Projects/final_team58/backend/carbon-intelligence/server/pipeline.py",
+  "toolAction": "Fix pipeline write modes",
+  "toolSummary": "Add init_mode create_if_not_exists to pipeline.py"
+}
+========================================
+{
+  "Description": "Update pipeline to write to embedding_text instead of embedding",
+  "Instruction": "Change embedding parameter to embedding_text when writing to pgvector so triggers can cast it",
+  "ReplacementChunks": [
+    {
+      "AllowMultiple": false,
+      "EndLine": 847,
+      "ReplacementContent": "        model_version=MODEL_VERSION,\n        embedding_text=embed_document(pw.coalesce(pw.this.title, \"\") + \" \" + pw.coalesce(pw.this.summary, \"\"))",
+      "StartLine": 846,
+      "TargetContent": "        model_version=MODEL_VERSION,\n        embedding=embed_document(pw.coalesce(pw.this.title, \"\") + \" \" + pw.coalesce(pw.this.summary, \"\"))"
+    },
+    {
+      "AllowMultiple": false,
+      "EndLine": 867,
+      "ReplacementContent": "        category=pw.this.category,\n        model_version=MODEL_VERSION,\n        embedding_text=embed_document(pw.coalesce(pw.this.project_name, \"\") + \" \" + pw.coalesce(pw.this.description, \"\"))",
+      "StartLine": 865,
+      "TargetContent": "        category=pw.this.category,\n        model_version=MODEL_VERSION,\n        embedding=embed_document(pw.coalesce(pw.this.project_name, \"\") + \" \" + pw.coalesce(pw.this.description, \"\"))"
+    }
+  ],
+  "TargetFile": "/Users/jils/Projects/final_team58/backend/carbon-intelligence/server/pipeline.py",
+  "toolAction": "Fix embedding inserts",
+  "toolSummary": "Change pipeline.py to use embedding_text for pgvector compatibility"
+}
+========================================
+{
+  "Description": "Use carbon_serving for vector storage",
+  "Instruction": "Add serving_settings and use it for embedding tables in pipeline.py",
+  "ReplacementChunks": [
+    {
+      "AllowMultiple": false,
+      "EndLine": 650,
+      "ReplacementContent": "    postgres_settings = {\n        \"host\": \"postgres\",\n        \"port\": \"5432\",\n        \"dbname\": \"carbon_intel\",\n        \"user\": \"carbon\",\n        \"password\": \"carbonpw\",\n    }\n    \n    serving_settings = {\n        \"host\": \"postgres\",\n        \"port\": \"5432\",\n        \"dbname\": \"carbon_serving\",\n        \"user\": \"carbon\",\n        \"password\": \"carbonpw\",\n    }",
+      "StartLine": 644,
+      "TargetContent": "    postgres_settings = {\n        \"host\": \"postgres\",\n        \"port\": \"5432\",\n        \"dbname\": \"carbon_intel\",\n        \"user\": \"carbon\",\n        \"password\": \"carbonpw\",\n    }"
+    },
+    {
+      "AllowMultiple": false,
+      "EndLine": 802,
+      "ReplacementContent": "        conn = psycopg2.connect(\n            host=serving_settings[\"host\"],\n            port=serving_settings[\"port\"],\n            dbname=serving_settings[\"dbname\"],\n            user=serving_settings[\"user\"],\n            password=serving_settings[\"password\"]\n        )",
+      "StartLine": 796,
+      "TargetContent": "        conn = psycopg2.connect(\n            host=postgres_settings[\"host\"],\n            port=postgres_settings[\"port\"],\n            dbname=postgres_settings[\"dbname\"],\n            user=postgres_settings[\"user\"],\n            password=postgres_settings[\"password\"]\n        )"
+    },
+    {
+      "AllowMultiple": false,
+      "EndLine": 886,
+      "ReplacementContent": "    # 4. Write embeddings to PostgreSQL\n    pw.io.postgres.write(\n        news_embeddings,\n        serving_settings,\n        table_name=\"news_embeddings\",\n        output_table_type=\"snapshot\",\n        primary_key=[news_embeddings.news_id]\n    )\n    \n    pw.io.postgres.write(\n        project_embeddings,\n        serving_settings,\n        table_name=\"project_embeddings\",\n        output_table_type=\"snapshot\",\n        primary_key=[project_embeddings.project_id]\n    )",
+      "StartLine": 871,
+      "TargetContent": "    # 4. Write embeddings to PostgreSQL\n    pw.io.postgres.write(\n        news_embeddings,\n        postgres_settings,\n        table_name=\"news_embeddings\",\n        output_table_type=\"snapshot\",\n        primary_key=[news_embeddings.news_id]\n    )\n    \n    pw.io.postgres.write(\n        project_embeddings,\n        postgres_settings,\n        table_name=\"project_embeddings\",\n        output_table_type=\"snapshot\",\n        primary_key=[project_embeddings.project_id]\n    )"
+    }
+  ],
+  "TargetFile": "/Users/jils/Projects/final_team58/backend/carbon-intelligence/server/pipeline.py",
+  "toolAction": "Update pipeline.py",
+  "toolSummary": "Update pipeline.py to use serving_settings for embeddings"
+}
+========================================
+{
+  "Description": "Revert id to event_id in pipeline.py",
+  "Instruction": "Change id back to event_id in pipeline.py",
+  "ReplacementChunks": [
+    {
+      "AllowMultiple": false,
+      "EndLine": 780,
+      "ReplacementContent": "    all_high_impact_with_id = all_high_impact.select(\n        event_id = pw.coalesce(pw.this.ticker, pw.this.theme),\n        event_type = pw.this.event_type,\n        ticker = pw.this.ticker,\n        theme = pw.this.theme,\n        classification = pw.this.classification,\n        risk_score = pw.this.risk_score,\n        confidence = pw.this.confidence,\n        rolling_sentiment = pw.this.rolling_sentiment,\n        velocity = pw.this.velocity,\n        article_count = pw.this.article_count,\n        source_count = pw.this.source_count,\n        headline_sample = pw.this.headline_sample\n    )\n    all_high_impact_with_id = all_high_impact_with_id.filter(all_high_impact_with_id.event_id.is_not_none())\n    \n    pw.io.postgres.write(\n        all_high_impact_with_id, \n        postgres_settings, \n        table_name=\"high_impact_events\", \n        output_table_type=\"snapshot\", \n        primary_key=[all_high_impact_with_id.event_id]\n    )",
+      "StartLine": 763,
+      "TargetContent": "    all_high_impact_with_id = all_high_impact.select(\n        id = pw.coalesce(pw.this.ticker, pw.this.theme),\n        event_type = pw.this.event_type,\n        ticker = pw.this.ticker,\n        theme = pw.this.theme,\n        classification = pw.this.classification,\n        risk_score = pw.this.risk_score,\n        confidence = pw.this.confidence,\n        rolling_sentiment = pw.this.rolling_sentiment,\n        velocity = pw.this.velocity,\n        article_count = pw.this.article_count,\n        source_count = pw.this.source_count,\n        headline_sample = pw.this.headline_sample\n    )\n    all_high_impact_with_id = all_high_impact_with_id.filter(all_high_impact_with_id.id.is_not_none())\n    \n    pw.io.postgres.write(\n        all_high_impact_with_id, \n        postgres_settings, \n        table_name=\"high_impact_events\", \n        output_table_type=\"snapshot\", \n        primary_key=[all_high_impact_with_id.id]\n    )"
+    }
+  ],
+  "TargetFile": "/Users/jils/Projects/final_team58/backend/carbon-intelligence/server/pipeline.py",
+  "toolAction": "Revert event_id",
+  "toolSummary": "Revert id back to event_id in pipeline"
+}
+========================================
+{
+  "Description": "Define serving_settings and use it for embedding writes in pipeline.py",
+  "Instruction": "Define serving_settings for rag_serving db and apply to the news and project embeddings.",
+  "ReplacementChunks": [
+    {
+      "AllowMultiple": false,
+      "EndLine": 650,
+      "ReplacementContent": "    postgres_settings = {\n        \"host\": \"postgres\",\n        \"port\": \"5432\",\n        \"dbname\": \"carbon_intel\",\n        \"user\": \"carbon\",\n        \"password\": \"carbonpw\",\n    }\n    \n    serving_settings = {\n        \"host\": \"postgres\",\n        \"port\": \"5432\",\n        \"dbname\": \"rag_serving\",\n        \"user\": \"carbon\",\n        \"password\": \"carbonpw\",\n    }",
+      "StartLine": 644,
+      "TargetContent": "    postgres_settings = {\n        \"host\": \"postgres\",\n        \"port\": \"5432\",\n        \"dbname\": \"carbon_intel\",\n        \"user\": \"carbon\",\n        \"password\": \"carbonpw\",\n    }"
+    },
+    {
+      "AllowMultiple": false,
+      "EndLine": 886,
+      "ReplacementContent": "    # 4. Write embeddings to PostgreSQL\n    pw.io.postgres.write(\n        news_embeddings,\n        serving_settings,\n        table_name=\"news_embeddings\",\n        output_table_type=\"snapshot\",\n        primary_key=[news_embeddings.news_id]\n    )\n    \n    pw.io.postgres.write(\n        project_embeddings,\n        serving_settings,\n        table_name=\"project_embeddings\",\n        output_table_type=\"snapshot\",\n        primary_key=[project_embeddings.project_id]\n    )",
+      "StartLine": 871,
+      "TargetContent": "    # 4. Write embeddings to PostgreSQL\n    pw.io.postgres.write(\n        news_embeddings,\n        postgres_settings,\n        table_name=\"news_embeddings\",\n        output_table_type=\"snapshot\",\n        primary_key=[news_embeddings.news_id]\n    )\n    \n    pw.io.postgres.write(\n        project_embeddings,\n        postgres_settings,\n        table_name=\"project_embeddings\",\n        output_table_type=\"snapshot\",\n        primary_key=[project_embeddings.project_id]\n    )"
+    }
+  ],
+  "TargetFile": "/Users/jils/Projects/final_team58/backend/carbon-intelligence/server/pipeline.py",
+  "toolAction": "Update pipeline.py",
+  "toolSummary": "Update pipeline embeddings output"
+}
