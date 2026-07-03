@@ -56,7 +56,15 @@ class DatabaseClient:
         finally:
             self.release_connection(conn)
 
-    def get_enriched_news(self, limit=50):
+    def get_enriched_news(self, limit=50, before=None):
+        # `before` is an inserted_at cursor (microseconds) for keyset pagination:
+        # returns the next `limit` articles OLDER than the cursor, newest-first.
+        # Stable against new inserts (unlike OFFSET). None -> newest page.
+        if before:
+            return self._fetch_all(
+                "SELECT * FROM enriched_news WHERE inserted_at < %s ORDER BY inserted_at DESC LIMIT %s",
+                (before, limit),
+            )
         return self._fetch_all("SELECT * FROM enriched_news ORDER BY inserted_at DESC LIMIT %s", (limit,))
 
     def get_companies(self, limit=100):

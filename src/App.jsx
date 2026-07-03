@@ -11,16 +11,26 @@ const dir = (v) => (v == null ? 'flat' : v > 0 ? 'up' : v < 0 ? 'down' : 'flat')
 const sc = (s) => (s == null ? 'neu' : s > 0.05 ? 'pos' : s < -0.05 ? 'neg' : 'neu')
 const sl = (s) => (s == null ? 'NEU' : s > 0.05 ? 'POS' : s < -0.05 ? 'NEG' : 'NEU')
 const riskCls = (r) => (r == null ? 'flat' : r >= 0.4 ? 'risk-hi' : r >= 0.2 ? 'risk-md' : 'risk-lo')
-// inserted_at (microseconds since epoch) → date/time strings (UTC, matches header)
+// inserted_at (microseconds since epoch) → local date/time strings (viewer's tz)
+const p2 = (x) => String(x).padStart(2, '0')
 function tsParts(microts) {
   const n = Number(microts)
   if (!n || isNaN(n)) return { time: '', date: '' }
-  const d = new Date(n / 1000)
-  const p = (x) => String(x).padStart(2, '0')
+  const d = new Date(n / 1000)   // JS Date renders in the viewer's local timezone
   return {
-    time: `${p(d.getUTCHours())}:${p(d.getUTCMinutes())}:${p(d.getUTCSeconds())}`,
-    date: `${d.getUTCFullYear()}-${p(d.getUTCMonth() + 1)}-${p(d.getUTCDate())}`,
+    time: `${p2(d.getHours())}:${p2(d.getMinutes())}:${p2(d.getSeconds())}`,
+    date: `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`,
   }
+}
+
+// union two news arrays by news_id (incoming wins), newest-first. Used to merge
+// live socket updates (newest page) and Load-More results (older pages) into one
+// growing list without duplicates or losing already-loaded older items.
+function mergeNews(incoming, existing) {
+  const map = new Map()
+  for (const n of existing) map.set(n.news_id || n.title, n)
+  for (const n of incoming) map.set(n.news_id || n.title, n)
+  return [...map.values()].sort((a, b) => (Number(b.inserted_at) || 0) - (Number(a.inserted_at) || 0))
 }
 
 // pipeline latency (ms) → compact human string
@@ -170,7 +180,7 @@ function ProjectsTable({ items }) {
   )
 }
 
-function News({ items }) {
+function News({ items, onLoadMore, loadingMore }) {
   const seen = React.useRef(null)
   // newest-first, defensively (backend already sorts inserted_at DESC)
   const rows = [...items].sort((a, b) => (Number(b.inserted_at) || 0) - (Number(a.inserted_at) || 0))
@@ -184,7 +194,7 @@ function News({ items }) {
       const t = tsParts(n.inserted_at)
       return (
       <div className={`n ${isNew(n.news_id || n.title) ? 'new' : ''}`} key={n.news_id || n.title}>
-        <div className="h"><span className="ntime" title={`${t.date} ${t.time} UTC`}>{t.time}</span>{n.link ? <a href={n.link} target="_blank" rel="noreferrer">{n.title}</a> : n.title}</div>
+        <div className="h"><span className="ntime" title={`${t.date} ${t.time}`}>{t.time}</span>{n.link ? <a href={n.link} target="_blank" rel="noreferrer">{n.title}</a> : n.title}</div>
         <div className="m">
           <span>{t.date}</span>
           <span>{n.source}</span>
@@ -196,7 +206,11 @@ function News({ items }) {
         </div>
       </div>
       )
-    })}</div>
+    })}
+      <div className="loadmore" onClick={loadingMore ? undefined : onLoadMore}>
+        {loadingMore ? '· loading ·' : '▾ load 50 older'}
+      </div>
+    </div>
   )
 }
 
@@ -206,6 +220,9 @@ export default function App() {
   const [clock, setClock] = React.useState(new Date())
   const [analytics, setAnalytics] = React.useState(null)
   const [news, setNews] = React.useState([])
+  const [loadingMore, setLoadingMore] = React.useState(false)
+  const newsRef = React.useRef([])
+  newsRef.current = news
   const [companies, setCompanies] = React.useState([])
   const [macro, setMacro] = React.useState([])
   const [highImpact, setHighImpact] = React.useState([])
@@ -220,7 +237,9 @@ export default function App() {
     getProjects(200).then(setProjects).catch(() => {})
 
     connectSocket(setLive)
-    onUpdate(CHANNEL.news, (rows) => setNews(rows))
+    // live update: merge the newest page into whatever is loaded (keeps older
+    // Load-More'd items, prepends genuinely new articles, dedupes by news_id)
+    onUpdate(CHANNEL.news, (rows) => setNews((prev) => mergeNews(rows, prev)))
     onUpdate(CHANNEL.company, (rows) => setCompanies(rows))
     onUpdate(CHANNEL.macro, (rows) => setMacro(rows))
     onUpdate(CHANNEL.highImpact, (rows) => setHighImpact(rows))
@@ -230,9 +249,24 @@ export default function App() {
     return () => clearInterval(t)
   }, [])
 
+  const loadMore = React.useCallback(async () => {
+    const cur = newsRef.current
+    if (!cur.length) return
+    const oldest = cur.reduce((m, n) => Math.min(m, Number(n.inserted_at) || Infinity), Infinity)
+    if (!isFinite(oldest)) return
+    setLoadingMore(true)
+    try {
+      const older = await getEnrichedNews(50, oldest)
+      if (older.length) setNews((prev) => mergeNews(older, prev))
+    } catch { /* ignore */ } finally {
+      setLoadingMore(false)
+    }
+  }, [])
+
   const sent = analytics?.news?.by_sentiment || {}
   const totalNews = analytics?.news?.total ?? news.length
-  const ts = clock.toISOString().replace('T', ' ').slice(0, 19) + ' UTC'
+  const tz = (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone } catch { return 'local' } })()
+  const ts = `${clock.getFullYear()}-${p2(clock.getMonth() + 1)}-${p2(clock.getDate())} ${p2(clock.getHours())}:${p2(clock.getMinutes())}:${p2(clock.getSeconds())} ${tz}`
 
   return (
     <div className="term">
@@ -255,7 +289,7 @@ export default function App() {
 
         <div className="grid">
           <Panel title="Company Risk" count={companies.length}><CompanyTable items={companies} /></Panel>
-          <Panel title="Live News" count={news.length}><News items={news} /></Panel>
+          <Panel title="Live News" count={news.length}><News items={news} onLoadMore={loadMore} loadingMore={loadingMore} /></Panel>
           <Panel title="Macro Trends" count={macro.length}><MacroTable items={macro} /></Panel>
           <Panel title="High-Impact Events" count={highImpact.length}><HighImpactTable items={highImpact} /></Panel>
           <Panel title="Carbon Projects" count={projects.length}><ProjectsTable items={projects} /></Panel>

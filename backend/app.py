@@ -185,12 +185,32 @@ def serialize_for_socket(data):
             return super().default(obj)
     return json.loads(json.dumps(data, cls=DateTimeEncoder))
 
-# Background data pusher - broadcasts on data changes
+# Background data pusher - listens to statement-level PostgreSQL NOTIFY events,
+# queries the full table state once, and broadcasts to Socket.IO only when data changed.
 def background_data_pusher():
-    """Listen to PostgreSQL for statement-level events and broadcast batches"""
+    """Listen to PostgreSQL for statement-level table-change events.
+    
+    Architecture:
+      Pathway write → FOR EACH STATEMENT trigger → ONE pg_notify per batch
+      Flask receives notification → queries full table state → hash comparison
+      Only emits ONE Socket.IO event if data actually changed.
+    """
     import select
     import json
+    import hashlib
     import psycopg2
+    
+    # Map channel name → fetcher and the corresponding Socket.IO event name
+    TABLE_FETCHERS = {
+        'enriched_news_updated':     (lambda: db_client.get_enriched_news(limit=50),       'enriched_news_updated'),
+        'company_risk_updated':      (lambda: db_client.get_company_risk(limit=50),         'company_risk_updated'),
+        'macro_trends_updated':      (lambda: db_client.get_macro_trends(limit=30),         'macro_trends_updated'),
+        'high_impact_events_updated':(lambda: db_client.get_high_impact_events(limit=20),   'high_impact_events_updated'),
+        'projects_updated':          (lambda: db_client.get_projects(limit=1000),           'projects_updated'),
+    }
+    
+    # Last-broadcast hash per channel — used to suppress unchanged broadcasts
+    last_hash = {ch: None for ch in TABLE_FETCHERS}
     
     # Wait for DB to be available
     while True:
@@ -198,66 +218,60 @@ def background_data_pusher():
             conn = db_client.get_connection()
             conn.set_isolation_level(psycopg2.extensions.ISOLATION_LEVEL_AUTOCOMMIT)
             curs = conn.cursor()
-            curs.execute("LISTEN enriched_news_updated;")
-            curs.execute("LISTEN company_risk_updated;")
-            curs.execute("LISTEN macro_trends_updated;")
-            curs.execute("LISTEN high_impact_events_updated;")
-            curs.execute("LISTEN projects_updated;")
-            logger.info("👂 Background pusher listening on individual table channels (STATEMENT-LEVEL)")
+            for channel in TABLE_FETCHERS:
+                curs.execute(f"LISTEN {channel};")
+            logger.info("👂 Background pusher listening on statement-level channels: " + ", ".join(TABLE_FETCHERS.keys()))
             break
         except Exception as e:
             logger.error(f"Waiting for DB... {e}")
             time.sleep(2)
             
-    last_broadcast_state = {}
-            
     while True:
         try:
-            if select.select([conn], [], [], 1) == ([], [], []):
-                pass
-            else:
-                conn.poll()
-                
-                channels_to_update = set()
-                while conn.notifies:
-                    notify = conn.notifies.pop(0)
-                    channels_to_update.add(notify.channel)
-                
-                for channel in channels_to_update:
-                    data = None
-                    if channel == 'enriched_news_updated':
-                        data = db_client.get_enriched_news(100)
-                    elif channel == 'company_risk_updated':
-                        data = db_client.get_company_risk(50)
-                    elif channel == 'macro_trends_updated':
-                        data = db_client.get_macro_trends(30)
-                    elif channel == 'high_impact_events_updated':
-                        data = db_client.get_high_impact_events(50)
-                    elif channel == 'projects_updated':
-                        data = db_client.get_projects(100)
+            if select.select([conn], [], [], 1.0) == ([], [], []):
+                continue  # timeout — nothing to do
+            
+            conn.poll()
+            # Deduplicate: collect unique channels that fired in this poll cycle
+            fired_channels = set()
+            while conn.notifies:
+                notify = conn.notifies.pop(0)
+                fired_channels.add(notify.channel)
+            
+            for channel in fired_channels:
+                if channel not in TABLE_FETCHERS:
+                    continue
+                fetcher, event_name = TABLE_FETCHERS[channel]
+                try:
+                    rows = fetcher()
+                    # Stable serialisation for hash comparison
+                    serialized = json.dumps(rows, sort_keys=True, default=str)
+                    new_hash = hashlib.md5(serialized.encode()).hexdigest()
                     
-                    if data is not None:
-                        # Compare with previous state
-                        data_hash = hash(json.dumps(data, sort_keys=True, default=str))
-                        if last_broadcast_state.get(channel) != data_hash:
-                            last_broadcast_state[channel] = data_hash
-                            socketio.emit(channel, serialize_for_socket(data))
-                            logger.info(f"📤 Emitting WS batch update for {channel}")
-                            
+                    if new_hash == last_hash[channel]:
+                        logger.debug(f"⏭️  {channel}: data unchanged, skipping broadcast")
+                        continue
+                    
+                    last_hash[channel] = new_hash
+                    payload = {'rows': rows, 'count': len(rows), 'table': channel.replace('_updated', '')}
+                    socketio.emit(event_name, serialize_for_socket(payload))
+                    logger.info(f"📡 {event_name}: broadcast {len(rows)} rows")
+                except Exception as fetch_err:
+                    logger.error(f"Error fetching data for {channel}: {fetch_err}")
+                    
         except Exception as e:
             logger.error(f"Error in background pusher: {e}")
             time.sleep(2)
+            # Reconnect
             try:
                 conn = db_client.get_connection()
                 conn.set_isolation_level(psycopg2.extensions.ISOLATION_LEVEL_AUTOCOMMIT)
                 curs = conn.cursor()
-                curs.execute("LISTEN enriched_news_updated;")
-                curs.execute("LISTEN company_risk_updated;")
-                curs.execute("LISTEN macro_trends_updated;")
-                curs.execute("LISTEN high_impact_events_updated;")
-                curs.execute("LISTEN projects_updated;")
+                for channel in TABLE_FETCHERS:
+                    curs.execute(f"LISTEN {channel};")
+                last_hash = {ch: None for ch in TABLE_FETCHERS}  # reset hashes after reconnect
                 logger.info("👂 Background pusher reconnected")
-            except:
+            except Exception:
                 pass
 
 pusher_thread = socketio.start_background_task(background_data_pusher)
@@ -445,7 +459,8 @@ def get_macro_trends():
 @app.route('/api/news/enriched', methods=['GET'])
 def get_enriched_news():
     limit = request.args.get('limit', 100, type=int)
-    news = db_client.get_enriched_news(limit=limit)
+    before = request.args.get('before', None, type=int)  # inserted_at cursor for Load More
+    news = db_client.get_enriched_news(limit=limit, before=before)
     return jsonify({'articles': news, 'count': len(news)})
 
 # ============================================================================

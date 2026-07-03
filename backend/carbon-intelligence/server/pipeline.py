@@ -491,11 +491,16 @@ def build_pipeline():
         N24             = pw.left.N24,
     )
 
-    # 4d. Media Velocity
+    # 4d. Media Velocity — how hot the last hour is vs the 24h average hourly rate.
+    #   ratio = last-hour rate / average hourly rate  (uniform coverage -> ratio 1).
+    # The old min(1, 24*N1/N24) SATURATED at 1 for merely-normal activity (ratio>=1)
+    # and gave 0 otherwise, so it was effectively bimodal. Use a smooth curve that
+    # grades: 0 articles -> 0, average rate -> 0.5, 2x -> 0.75, 3x -> 0.875, →1 for
+    # strong surges. Still in [0,1] for the risk / high-impact layers.
     @pw.udf
     def compute_velocity(n1: int, n24: int) -> float:
-        # Represents instantaneous media activity relative to the recent daily baseline
-        return round(min(1.0, (24.0 * n1) / max(n24, 1)), 4)
+        ratio = (24.0 * n1) / max(n24, 1)
+        return round(1.0 - 2.0 ** (-ratio), 4)
 
     company_risk = company_with_price.select(
         *pw.this,

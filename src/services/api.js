@@ -17,8 +17,8 @@ async function getJSON(path) {
 
 // ---- REST (initial load) ----------------------------------------------------
 export const getAnalytics = () => getJSON('/api/analytics')
-export const getEnrichedNews = (limit = 50) =>
-  getJSON(`/api/news/enriched?limit=${limit}`).then((d) => d.articles || [])
+export const getEnrichedNews = (limit = 50, before = null) =>
+  getJSON(`/api/news/enriched?limit=${limit}${before ? `&before=${before}` : ''}`).then((d) => d.articles || [])
 export const getCompanyRisk = (limit = 50) =>
   getJSON(`/api/intelligence/company-risk?limit=${limit}`).then((d) => d.companies || [])
 export const getMacroTrends = (limit = 30) =>

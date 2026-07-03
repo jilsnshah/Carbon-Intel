@@ -155,30 +155,14 @@ def create_schema_and_triggers():
             FOR EACH STATEMENT EXECUTE FUNCTION notify_table_change();
             """)
 
-        # 3. Create limit trigger for enriched_news
-        # Deletes oldest rows when count exceeds 50
-        cur.execute("""
-        CREATE OR REPLACE FUNCTION limit_enriched_news()
-        RETURNS trigger AS $$
-        BEGIN
-            DELETE FROM enriched_news 
-            WHERE news_id NOT IN (
-                SELECT news_id FROM enriched_news 
-                ORDER BY inserted_at DESC 
-                LIMIT 50
-            );
-            RETURN NULL;
-        END;
-        $$ LANGUAGE plpgsql;
-        """)
-
+        # 3. enriched_news retention: NONE. The table grows naturally so the
+        #    frontend can page back through full history (Load More). Drop any
+        #    legacy 50-row cap trigger if it exists from an earlier schema.
         cur.execute("DROP TRIGGER IF EXISTS trigger_limit_enriched_news ON enriched_news;")
-        # We use an AFTER INSERT statement-level trigger
-        cur.execute("""
-        CREATE TRIGGER trigger_limit_enriched_news
-        AFTER INSERT ON enriched_news
-        FOR EACH STATEMENT EXECUTE FUNCTION limit_enriched_news();
-        """)
+        cur.execute("DROP FUNCTION IF EXISTS limit_enriched_news();")
+
+        # Index to keep pagination (ORDER BY inserted_at DESC + cursor) fast.
+        cur.execute("CREATE INDEX IF NOT EXISTS idx_enriched_news_inserted_at ON enriched_news (inserted_at DESC);")
 
         conn.commit()
         cur.close()
