@@ -7,11 +7,10 @@ export default defineConfig({
   build: {
     outDir: 'dist',
     sourcemap: false,
-    minify: 'terser',
     rollupOptions: {
       output: {
         manualChunks: {
-          'react-vendor': ['react', 'react-dom', 'react-router-dom'],
+          'react-vendor': ['react', 'react-dom'],
           'socket-vendor': ['socket.io-client'],
         },
       },
@@ -21,15 +20,8 @@ export default defineConfig({
   server: {
     port: 5173,
     proxy: {
-      '/api': {
-        target: process.env.VITE_API_URL || 'http://localhost:8000',
-        changeOrigin: true,
-      },
-      '/socket.io': {
-        target: process.env.VITE_WS_URL || 'http://localhost:8000',
-        changeOrigin: true,
-        ws: true,
-      },
+      '/api': { target: process.env.VITE_API_URL || 'http://localhost:5001', changeOrigin: true },
+      '/socket.io': { target: process.env.VITE_WS_URL || 'http://localhost:5001', changeOrigin: true, ws: true },
     },
   },
 })
