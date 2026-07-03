@@ -1,6 +1,6 @@
-grpcio==1.56.2
-grpcio-tools==1.56.2
-protobuf==4.23.4
+# numpy pinned <2: torch/sentence-transformers wheels are built against numpy 1.x;
+# numpy 2.x triggers "Numpy is not available" at runtime and disables embeddings.
+numpy==1.26.4
 pathway
 redis==5.0.1
 psycopg2-binary==2.9.9

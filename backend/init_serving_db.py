@@ -68,6 +68,7 @@ def create_schema_and_triggers():
             ticker TEXT PRIMARY KEY,
             company_name TEXT,
             headline_sample TEXT,
+            article_count INT,
             articles_last_hour INT,
             articles_last_24h INT,
             source_count INT,
@@ -77,7 +78,6 @@ def create_schema_and_triggers():
             risk_score FLOAT,
             change_percent FLOAT,
             stock_price FLOAT,
-            pipeline_latency_ms FLOAT,
             processing_timestamp BIGINT
         );
         """)
@@ -87,13 +87,13 @@ def create_schema_and_triggers():
         CREATE TABLE IF NOT EXISTS macro_trends (
             theme TEXT PRIMARY KEY,
             headline_sample TEXT,
+            article_count INT,
             articles_last_hour INT,
             articles_last_24h INT,
             source_count INT,
             rolling_sentiment FLOAT,
             velocity FLOAT,
             confidence FLOAT,
-            pipeline_latency_ms FLOAT,
             processing_timestamp BIGINT
         );
         """)
@@ -131,34 +131,28 @@ def create_schema_and_triggers():
         );
         """)
 
-        # 2. Create generic NOTIFY trigger function for individual channels
+        # 2. Statement-level NOTIFY trigger — fires ONCE per DML batch, not once per row.
+        # This prevents flooding when Pathway writes snapshots (5000+ rows at once).
         cur.execute("""
-        CREATE OR REPLACE FUNCTION notify_table_update() RETURNS trigger AS $$
-        DECLARE
-            channel_name TEXT;
+        CREATE OR REPLACE FUNCTION notify_table_change() RETURNS trigger AS $$
         BEGIN
-            -- Channel name corresponds directly to table_name_updated (e.g. enriched_news_updated)
-            channel_name := TG_TABLE_NAME || '_updated';
-            
-            PERFORM pg_notify(channel_name, json_build_object(
+            PERFORM pg_notify(TG_TABLE_NAME || '_updated', json_build_object(
                 'table', TG_TABLE_NAME,
-                'action', TG_OP,
-                'type', 'statement'
+                'action', TG_OP
             )::text);
-            
             RETURN NULL;
         END;
         $$ LANGUAGE plpgsql;
         """)
 
-        # Attach generic trigger to all tables
+        # Attach statement-level trigger to all tables
         tables = ['enriched_news', 'company_risk', 'macro_trends', 'projects', 'high_impact_events']
         for table in tables:
             cur.execute(f"DROP TRIGGER IF EXISTS trigger_notify_{table} ON {table};")
             cur.execute(f"""
             CREATE TRIGGER trigger_notify_{table}
             AFTER INSERT OR UPDATE OR DELETE ON {table}
-            FOR EACH STATEMENT EXECUTE FUNCTION notify_table_update();
+            FOR EACH STATEMENT EXECUTE FUNCTION notify_table_change();
             """)
 
         # 3. Create limit trigger for enriched_news

@@ -73,6 +73,21 @@ DECAY_LAMBDA = math.log(2) / DECAY_HALFLIFE   # λ = ln(2) / t_half
 # Theme Embeddings — Generated ONCE at pipeline startup using verbose descriptions
 # ---------------------------------------------------------------------------
 _theme_embeddings: Optional[dict] = None
+_embed_model = None   # cached SentenceTransformer — loaded ONCE, reused every article
+
+def _get_embed_model():
+    """
+    Load the sentence-transformers model exactly once and cache it globally.
+    Reloading per-article caused huggingface.co HEAD lookups on every call,
+    which stalled the Pathway engine and crashed it under offline conditions.
+    """
+    global _embed_model
+    if _embed_model is not None:
+        return _embed_model
+    from sentence_transformers import SentenceTransformer
+    print(f"🤖 Loading embedding model '{EMB_MODEL}' for theme classification...")
+    _embed_model = SentenceTransformer(EMB_MODEL)
+    return _embed_model
 
 def _get_theme_embeddings() -> dict:
     """
@@ -85,10 +100,7 @@ def _get_theme_embeddings() -> dict:
         return _theme_embeddings
 
     try:
-        from sentence_transformers import SentenceTransformer
-        import numpy as np
-        print(f"🤖 Loading embedding model '{EMB_MODEL}' for theme classification...")
-        model = SentenceTransformer(EMB_MODEL)
+        model = _get_embed_model()
         _theme_embeddings = {}
         for theme, description in THEME_DESCS.items():
             _theme_embeddings[theme] = model.encode(description, normalize_embeddings=True)
@@ -127,9 +139,8 @@ def _classify_theme_embedding(text: str) -> tuple[str, float]:
         return "General", 0.0
 
     try:
-        from sentence_transformers import SentenceTransformer
         import numpy as np
-        model = SentenceTransformer(EMB_MODEL)
+        model = _get_embed_model()   # reuse the cached model — no per-call reload
         query_vec = model.encode(text, normalize_embeddings=True)
 
         best_theme, best_sim = "General", 0.0
@@ -250,38 +261,8 @@ KAFKA_SETTINGS = {
     "auto.offset.reset": "earliest",
 }
 
-# ---------------------------------------------------------------------------
-# Pipeline Helpers (for Pathway 0.2.0 compatibility)
-# ---------------------------------------------------------------------------
-def extract_after_str(payload: Any, key: str) -> str:
-    if isinstance(payload, dict) and "after" in payload and isinstance(payload["after"], dict):
-        val = payload["after"].get(key)
-        return str(val) if val is not None else ""
-    return ""
-
-def extract_after_float(payload: Any, key: str) -> float:
-    if isinstance(payload, dict) and "after" in payload and isinstance(payload["after"], dict):
-        val = payload["after"].get(key)
-        try:
-            return float(val) if val is not None else 0.0
-        except ValueError:
-            return 0.0
-    return 0.0
-
-def extract_after_int(payload: Any, key: str) -> int:
-    if isinstance(payload, dict) and "after" in payload and isinstance(payload["after"], dict):
-        val = payload["after"].get(key)
-        try:
-            return int(val) if val is not None else 0
-        except ValueError:
-            return 0
-    return 0
-
-def has_after(payload: Any) -> bool:
-    return isinstance(payload, dict) and payload.get("after") is not None
-
 class DebeziumMessageSchema(pw.Schema):
-    payload: Anydict
+    payload: pw.Json
 
 # ---------------------------------------------------------------------------
 # Pipeline
@@ -322,37 +303,39 @@ def build_pipeline():
     # ------------------------------------------------------------------
     # 2. EXTRACT FIELDS
     # ------------------------------------------------------------------
-    finance = finance_raw.filter(pw.apply(has_after, pw.this.payload)).select(
-        ticker         = pw.apply(extract_after_str, pw.this.payload, "ticker"),
-        company_name   = pw.apply(extract_after_str, pw.this.payload, "company_name"),
-        stock_price    = pw.apply(extract_after_float, pw.this.payload, "stock_price"),
-        change_percent = pw.apply(extract_after_float, pw.this.payload, "change_percent"),
-        market_cap     = pw.apply(extract_after_str, pw.this.payload, "market_cap"),
-        industry       = pw.apply(extract_after_str, pw.this.payload, "industry"),
-        timestamp      = pw.apply(extract_after_int, pw.this.payload, "timestamp"),
+    finance = finance_raw.filter(pw.this.payload["after"].is_not_none()).select(
+        ticker         = pw.coalesce(pw.this.payload["after"]["ticker"].as_str(), ""),
+        company_name   = pw.this.payload["after"]["company_name"].as_str(),
+        stock_price    = pw.this.payload["after"]["stock_price"].as_float(),
+        change_percent = pw.this.payload["after"]["change_percent"].as_float(),
+        market_cap     = pw.this.payload["after"]["market_cap"].as_str(),
+        industry       = pw.this.payload["after"]["industry"].as_str(),
+        timestamp      = pw.this.payload["after"]["timestamp"].as_int(),
     )
 
-    news = news_raw.filter(pw.apply(has_after, pw.this.payload)).select(
-        news_id        = pw.apply(extract_after_str, pw.this.payload, "id"),
-        title          = pw.apply(extract_after_str, pw.this.payload, "title"),
-        summary        = pw.apply(extract_after_str, pw.this.payload, "summary"),
-        published      = pw.apply(extract_after_str, pw.this.payload, "published"),
-        source         = pw.apply(extract_after_str, pw.this.payload, "source"),
-        link           = pw.apply(extract_after_str, pw.this.payload, "link"),
-        classification = pw.apply(extract_after_str, pw.this.payload, "classification"),
-        ticker         = pw.apply(extract_after_str, pw.this.payload, "ticker"),
-        sentiment_score = pw.apply(extract_after_float, pw.this.payload, "sentiment_score"),
-        inserted_at    = pw.apply(extract_after_int, pw.this.payload, "inserted_at"),
+    news = news_raw.filter(pw.this.payload["after"].is_not_none()).select(
+        news_id        = pw.coalesce(pw.this.payload["after"]["id"].as_str(), ""),
+        title          = pw.this.payload["after"]["title"].as_str(),
+        summary        = pw.this.payload["after"]["summary"].as_str(),
+        published      = pw.this.payload["after"]["published"].as_str(),
+        source         = pw.this.payload["after"]["source"].as_str(),
+        link           = pw.this.payload["after"]["link"].as_str(),
+        classification = pw.this.payload["after"]["classification"].as_str(),
+        ticker         = pw.coalesce(
+                             pw.this.payload["after"]["ticker"].as_str(), ""
+                         ),
+        sentiment_score = pw.this.payload["after"]["sentiment_score"].as_float(),
+        inserted_at    = pw.coalesce(pw.this.payload["after"]["inserted_at"].as_int(), 0),
     )
 
-    verra = verra_raw.filter(pw.apply(has_after, pw.this.payload)).select(
-        project_id     = pw.apply(extract_after_str, pw.this.payload, "project_id"),
-        project_name   = pw.apply(extract_after_str, pw.this.payload, "project_name"),
-        country        = pw.apply(extract_after_str, pw.this.payload, "country"),
-        vintage        = pw.apply(extract_after_int, pw.this.payload, "vintage"),
-        price          = pw.apply(extract_after_float, pw.this.payload, "price"),
-        available_credits = pw.apply(extract_after_int, pw.this.payload, "available_credits"),
-        category       = pw.apply(extract_after_str, pw.this.payload, "category"),
+    verra = verra_raw.filter(pw.this.payload["after"].is_not_none()).select(
+        project_id     = pw.coalesce(pw.this.payload["after"]["project_id"].as_str(), ""),
+        project_name   = pw.this.payload["after"]["project_name"].as_str(),
+        country        = pw.this.payload["after"]["country"].as_str(),
+        vintage        = pw.this.payload["after"]["vintage"].as_int(),
+        price          = pw.this.payload["after"]["price"].as_float(),
+        available_credits = pw.this.payload["after"]["available_credits"].as_int(),
+        category       = pw.this.payload["after"]["category"].as_str(),
     )
 
     # ------------------------------------------------------------------
@@ -371,44 +354,85 @@ def build_pipeline():
         pipeline_latency_ms = compute_latency_ms(pw.this.inserted_at),
     )
 
-    # 4b. Per-Ticker Rolling Aggregates (1-Hour and 24-Hour Sliding Windows)
-    # 1 Hour Window: For sentiment and N1 (articles last hour)
+
+    # 4b. Per-Ticker Rolling Aggregates via Pathway SLIDING WINDOWS.
+    #
+    # A sliding window assigns an event at time T to every window ending in
+    # (T, T+duration]. To read the *trailing* count at the present moment we
+    # select, per ticker, the window whose end FIRST reaches "now"
+    # (min window_end > now_t); that window spans [now_t-duration, now_t] and
+    # therefore holds exactly the last `duration` of articles.
+    # (The previous code used argmax(window_end), which selected the
+    # forward-most window [T_last, T_last+duration] — it contains only the
+    # single newest article, so every count collapsed to ~1 and velocity was
+    # permanently 1.0.)
+    _HOUR_US = 3600_000_000
+    _DAY_US  = 86400_000_000
+    # Sliding-window HOP sizes. A sliding window assigns each article to
+    # (duration / hop) windows, so a 60s hop over a 24h window = 1440 windows
+    # PER article — at a few thousand articles that is millions of window rows
+    # and the engine OOMs. Coarser hops keep the same trailing-count semantics
+    # (boundary accurate to one hop) while staying within memory.
+    _HOP_1H  = 300_000_000    # 5-minute hop for the 1-hour window
+    _HOP_24H = 3600_000_000   # 1-hour hop for the 24-hour window
+
+    # Stream's latest event time (single-row table, broadcast on constant key _k)
+    company_now = company_enriched.select(
+        _k = pw.cast(int, 1), inserted_at = pw.this.inserted_at
+    ).groupby(pw.this._k).reduce(
+        _k = pw.this._k,
+        now_t = pw.reducers.max(pw.this.inserted_at),
+    )
+
+    def _current_company_window(windowed):
+        """Per ticker, keep only the current window (min window_end > now_t)."""
+        joined = windowed.select(*pw.this, _k = pw.cast(int, 1)).join(
+            company_now, pw.left._k == pw.right._k
+        ).select(*pw.left, now_t = pw.right.now_t).filter(pw.this.t_end > pw.this.now_t)
+        mins = joined.groupby(pw.this.ticker).reduce(
+            ticker = pw.this.ticker,
+            min_end = pw.reducers.min(pw.this.t_end),
+        )
+        return joined.join(
+            mins,
+            pw.left.ticker == pw.right.ticker,
+            pw.left.t_end == pw.right.min_end,
+        )
+
+    # 1-Hour sliding window: sentiment + N1 + headline
     w_1h_company = company_enriched.windowby(
         pw.this.inserted_at,
-        window=pw.temporal.sliding(duration=3600_000_000, hop=60_000_000), # microseconds
-        instance=pw.this.ticker
+        window = pw.temporal.sliding(duration=_HOUR_US, hop=_HOP_1H),
+        instance = pw.this.ticker,
     ).reduce(
         ticker = pw.this._pw_instance,
         t_end = pw.this._pw_window_end,
         N1 = pw.reducers.count(),
         rolling_sentiment = pw.reducers.avg(pw.coalesce(pw.this.sentiment_score, 0.0)),
         headline_sample = pw.reducers.latest(pw.this.title),
-        pipeline_latency_ms = pw.reducers.latest(pw.coalesce(pw.this.pipeline_latency_ms, 0.0)),
     )
-    # Collapse to latest active window per ticker
-    latest_1h_company = w_1h_company.groupby(pw.this.ticker).reduce(
-        ticker = pw.this.ticker,
-        N1 = pw.reducers.argmax(pw.this.t_end, pw.this.N1),
-        rolling_sentiment = pw.reducers.argmax(pw.this.t_end, pw.this.rolling_sentiment),
-        headline_sample = pw.reducers.argmax(pw.this.t_end, pw.this.headline_sample),
-        pipeline_latency_ms = pw.reducers.argmax(pw.this.t_end, pw.this.pipeline_latency_ms),
+    latest_1h_company = _current_company_window(w_1h_company).select(
+        ticker = pw.left.ticker,
+        N1 = pw.left.N1,
+        rolling_sentiment = pw.left.rolling_sentiment,
+        headline_sample = pw.left.headline_sample,
     )
 
-    # 24 Hour Window: For N24 and unique source_count
+    # 24-Hour sliding window: N24 + unique source count
     w_24h_company = company_enriched.windowby(
         pw.this.inserted_at,
-        window=pw.temporal.sliding(duration=86400_000_000, hop=60_000_000), # 1 minute hop
-        instance=pw.this.ticker
+        window = pw.temporal.sliding(duration=_DAY_US, hop=_HOP_24H),
+        instance = pw.this.ticker,
     ).reduce(
         ticker = pw.this._pw_instance,
         t_end = pw.this._pw_window_end,
         N24 = pw.reducers.count(),
         source_count = pw.reducers.count_distinct(pw.this.source),
     )
-    latest_24h_company = w_24h_company.groupby(pw.this.ticker).reduce(
-        ticker = pw.this.ticker,
-        N24 = pw.reducers.argmax(pw.this.t_end, pw.this.N24),
-        source_count = pw.reducers.argmax(pw.this.t_end, pw.this.source_count),
+    latest_24h_company = _current_company_window(w_24h_company).select(
+        ticker = pw.left.ticker,
+        N24 = pw.left.N24,
+        source_count = pw.left.source_count,
     )
 
     # Combine the 1h and 24h stats
@@ -422,7 +446,6 @@ def build_pipeline():
         N1 = pw.coalesce(pw.right.N1, 0),
         rolling_sentiment = pw.coalesce(pw.right.rolling_sentiment, 0.0),
         headline_sample = pw.coalesce(pw.right.headline_sample, ""),
-        pipeline_latency_ms = pw.coalesce(pw.right.pipeline_latency_ms, 0.0),
     )
 
     # 4c. Join with live stock price for market confirmation
@@ -440,7 +463,6 @@ def build_pipeline():
         headline_sample = pw.left.headline_sample,
         N1              = pw.left.N1,
         N24             = pw.left.N24,
-        pipeline_latency_ms = pw.left.pipeline_latency_ms,
     )
 
     # 4d. Media Velocity
@@ -477,55 +499,79 @@ def build_pipeline():
         pipeline_latency_ms = compute_latency_ms(pw.this.inserted_at),
     )
 
-    # 5b. Per-Theme Rolling Aggregates (1-Hour and 24-Hour Sliding Windows)
+    # 5b. Per-Theme Trailing Counts (last 1h and last 24h) — same correct,
+    # filter-based approach as the company pipeline (see 4b for why sliding +
+    # argmax(window_end) was wrong).
+    # Stream's latest event time for the macro stream (broadcast on _k)
+    macro_now = macro_enriched.select(
+        _k = pw.cast(int, 1), inserted_at = pw.this.inserted_at
+    ).groupby(pw.this._k).reduce(
+        _k = pw.this._k,
+        now_t = pw.reducers.max(pw.this.inserted_at),
+    )
+
+    def _current_macro_window(windowed):
+        """Per theme, keep only the current window (min window_end > now_t)."""
+        joined = windowed.select(*pw.this, _k = pw.cast(int, 1)).join(
+            macro_now, pw.left._k == pw.right._k
+        ).select(*pw.left, now_t = pw.right.now_t).filter(pw.this.t_end > pw.this.now_t)
+        mins = joined.groupby(pw.this.theme).reduce(
+            theme = pw.this.theme,
+            min_end = pw.reducers.min(pw.this.t_end),
+        )
+        return joined.join(
+            mins,
+            pw.left.theme == pw.right.theme,
+            pw.left.t_end == pw.right.min_end,
+        )
+
+    # 1-Hour sliding window
     w_1h_macro = macro_enriched.windowby(
         pw.this.inserted_at,
-        window=pw.temporal.sliding(duration=3600_000_000, hop=60_000_000), # microseconds
-        instance=pw.this.theme
+        window = pw.temporal.sliding(duration=_HOUR_US, hop=_HOP_1H),
+        instance = pw.this.theme,
     ).reduce(
         theme = pw.this._pw_instance,
         t_end = pw.this._pw_window_end,
         N1 = pw.reducers.count(),
         rolling_sentiment = pw.reducers.avg(pw.coalesce(pw.this.sentiment_score, 0.0)),
         headline_sample = pw.reducers.latest(pw.this.title),
-        pipeline_latency_ms = pw.reducers.latest(pw.coalesce(pw.this.pipeline_latency_ms, 0.0)),
     )
-    latest_1h_macro = w_1h_macro.groupby(pw.this.theme).reduce(
-        theme = pw.this.theme,
-        N1 = pw.reducers.argmax(pw.this.t_end, pw.this.N1),
-        rolling_sentiment = pw.reducers.argmax(pw.this.t_end, pw.this.rolling_sentiment),
-        headline_sample = pw.reducers.argmax(pw.this.t_end, pw.this.headline_sample),
-        pipeline_latency_ms = pw.reducers.argmax(pw.this.t_end, pw.this.pipeline_latency_ms),
+    latest_1h_macro = _current_macro_window(w_1h_macro).select(
+        theme = pw.left.theme,
+        N1 = pw.left.N1,
+        rolling_sentiment = pw.left.rolling_sentiment,
+        headline_sample = pw.left.headline_sample,
     )
 
+    # 24-Hour sliding window
     w_24h_macro = macro_enriched.windowby(
         pw.this.inserted_at,
-        window=pw.temporal.sliding(duration=86400_000_000, hop=60_000_000), # 1 minute hop
-        instance=pw.this.theme
+        window = pw.temporal.sliding(duration=_DAY_US, hop=_HOP_24H),
+        instance = pw.this.theme,
     ).reduce(
         theme = pw.this._pw_instance,
         t_end = pw.this._pw_window_end,
         N24 = pw.reducers.count(),
         source_count = pw.reducers.count_distinct(pw.this.source),
     )
-    latest_24h_macro = w_24h_macro.groupby(pw.this.theme).reduce(
-        theme = pw.this.theme,
-        N24 = pw.reducers.argmax(pw.this.t_end, pw.this.N24),
-        source_count = pw.reducers.argmax(pw.this.t_end, pw.this.source_count),
+    latest_24h_macro = _current_macro_window(w_24h_macro).select(
+        theme = pw.left.theme,
+        N24 = pw.left.N24,
+        source_count = pw.left.source_count,
     )
 
     macro_stats = latest_24h_macro.join_left(
         latest_1h_macro,
         pw.left.theme == pw.right.theme
     ).select(
-        theme           = pw.left.theme,
-        article_count   = pw.left.N24,
-        source_count    = pw.left.source_count,
+        theme = pw.left.theme,
+        article_count = pw.left.N24,
+        source_count = pw.left.source_count,
         rolling_sentiment = pw.coalesce(pw.right.rolling_sentiment, 0.0),
         headline_sample = pw.coalesce(pw.right.headline_sample, ""),
-        N1              = pw.coalesce(pw.right.N1, 0),
-        N24             = pw.left.N24,
-        pipeline_latency_ms = pw.coalesce(pw.right.pipeline_latency_ms, 0.0),
+        N1 = pw.coalesce(pw.right.N1, 0),
+        N24 = pw.left.N24,
     )
 
     macro_risk = macro_stats.select(
@@ -628,6 +674,7 @@ def build_pipeline():
         ticker = pw.this.ticker,
         company_name = pw.this.company_name,
         headline_sample = pw.this.headline_sample,
+        article_count = pw.this.article_count,
         articles_last_hour = pw.this.N1,
         articles_last_24h = pw.this.N24,
         source_count = pw.this.source_count,
@@ -637,22 +684,20 @@ def build_pipeline():
         risk_score = pw.this.risk_score,
         change_percent = pw.this.change_percent,
         stock_price = pw.this.stock_price,
-        pipeline_latency_ms = pw.this.pipeline_latency_ms,
-        processing_timestamp = get_current_timestamp_ms(pw.this.N24),
+        processing_timestamp = get_current_timestamp_ms(pw.this.article_count),
     )
 
     out_macro_trends = macro_risk.select(
         theme = pw.this.theme,
         headline_sample = pw.this.headline_sample,
+        article_count = pw.this.article_count,
         articles_last_hour = pw.this.N1,
         articles_last_24h = pw.this.N24,
         source_count = pw.this.source_count,
         rolling_sentiment = pw.this.rolling_sentiment,
         velocity = pw.this.velocity,
         confidence = pw.this.confidence,
-        risk_score = pw.this.risk_score,
-        pipeline_latency_ms = pw.this.pipeline_latency_ms,
-        processing_timestamp = get_current_timestamp_ms(pw.this.N24),
+        processing_timestamp = get_current_timestamp_ms(pw.this.article_count),
     )
 
     # Layer 3 - High Impact Events (high_impact_events.jsonl)
@@ -750,3 +795,9 @@ def build_pipeline():
     return (
         out_enriched_news, out_company_risk, out_macro_trends, out_high_impact_events, verra
     )
+
+
+if __name__ == "__main__":
+    build_pipeline()
+    print("🚀 Starting Pathway Engine...")
+    pw.run()

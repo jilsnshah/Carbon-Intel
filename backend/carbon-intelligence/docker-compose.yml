@@ -141,16 +141,9 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
-    ports:
-      - "50051:50051"
     volumes:
       - ./server/output:/app/output
-      - ../../config:/app/config
-    healthcheck:
-      test: ["CMD", "python", "-c", "import socket; s=socket.socket(); s.connect(('localhost', 50051)); s.close()"]
-      interval: 15s
-      timeout: 5s
-      retries: 5
+      - ../../backend/config:/config:ro
     restart: always
 
   scrapers:

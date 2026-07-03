@@ -155,17 +155,9 @@ services:
         limits:
           cpus: '2.0'
           memory: 2G
-    ports:
-      - "50051:50051"
-      - "8000:8000"
     volumes:
       - ./backend/carbon-intelligence/server/output:/app/output
       - ./backend/config:/config:ro
-    healthcheck:
-      test: ["CMD", "python", "-c", "import socket; s=socket.socket(); s.connect(('localhost', 50051)); s.close()"]
-      interval: 15s
-      timeout: 5s
-      retries: 5
     restart: always
 
   # Data Scrapers
