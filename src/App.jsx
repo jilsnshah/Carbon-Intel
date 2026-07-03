@@ -11,6 +11,18 @@ const dir = (v) => (v == null ? 'flat' : v > 0 ? 'up' : v < 0 ? 'down' : 'flat')
 const sc = (s) => (s == null ? 'neu' : s > 0.05 ? 'pos' : s < -0.05 ? 'neg' : 'neu')
 const sl = (s) => (s == null ? 'NEU' : s > 0.05 ? 'POS' : s < -0.05 ? 'NEG' : 'NEU')
 const riskCls = (r) => (r == null ? 'flat' : r >= 0.4 ? 'risk-hi' : r >= 0.2 ? 'risk-md' : 'risk-lo')
+// inserted_at (microseconds since epoch) → date/time strings (UTC, matches header)
+function tsParts(microts) {
+  const n = Number(microts)
+  if (!n || isNaN(n)) return { time: '', date: '' }
+  const d = new Date(n / 1000)
+  const p = (x) => String(x).padStart(2, '0')
+  return {
+    time: `${p(d.getUTCHours())}:${p(d.getUTCMinutes())}:${p(d.getUTCSeconds())}`,
+    date: `${d.getUTCFullYear()}-${p(d.getUTCMonth() + 1)}-${p(d.getUTCDate())}`,
+  }
+}
+
 // pipeline latency (ms) → compact human string
 function latency(ms) {
   const n = Number(ms)
@@ -160,17 +172,21 @@ function ProjectsTable({ items }) {
 
 function News({ items }) {
   const seen = React.useRef(null)
+  // newest-first, defensively (backend already sorts inserted_at DESC)
+  const rows = [...items].sort((a, b) => (Number(b.inserted_at) || 0) - (Number(a.inserted_at) || 0))
   // ids present before this render; null on very first paint so we don't flash all
   const prevSeen = seen.current
-  const ids = items.map((n) => n.news_id || n.title)
-  React.useEffect(() => { seen.current = new Set(ids) })
-  if (!items.length) return <Empty w="live news" />
+  React.useEffect(() => { seen.current = new Set(rows.map((n) => n.news_id || n.title)) })
+  if (!rows.length) return <Empty w="live news" />
   const isNew = (id) => prevSeen != null && !prevSeen.has(id)
   return (
-    <div className="news">{items.map((n) => (
+    <div className="news">{rows.map((n) => {
+      const t = tsParts(n.inserted_at)
+      return (
       <div className={`n ${isNew(n.news_id || n.title) ? 'new' : ''}`} key={n.news_id || n.title}>
-        <div className="h">{n.link ? <a href={n.link} target="_blank" rel="noreferrer">{n.title}</a> : n.title}</div>
+        <div className="h"><span className="ntime" title={`${t.date} ${t.time} UTC`}>{t.time}</span>{n.link ? <a href={n.link} target="_blank" rel="noreferrer">{n.title}</a> : n.title}</div>
         <div className="m">
+          <span>{t.date}</span>
           <span>{n.source}</span>
           <span className={`tag ${n.classification === 'company' ? 'company' : 'macro'}`}>{n.classification === 'company' ? (n.ticker || 'CO') : (n.theme || 'MACRO')}</span>
           <span className={`tag ${sc(n.sentiment_score)}`}>{sl(n.sentiment_score)}</span>
@@ -179,7 +195,8 @@ function News({ items }) {
             : null}
         </div>
       </div>
-    ))}</div>
+      )
+    })}</div>
   )
 }
 

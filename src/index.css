@@ -96,6 +96,7 @@ tbody tr:hover { background: #0f0f0f; }
 .tag.neu { color: var(--muted); }
 .hl { color: var(--muted); font-size: 10.5px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .lat { color: var(--cyan); font-size: 10px; margin-left: auto; white-space: nowrap; }
+.ntime { color: var(--amber); font-weight: 700; margin-right: 7px; font-variant-numeric: tabular-nums; }
 .badge { color: var(--down); border:1px solid #5e1c19; padding: 0 6px; font-size:10px; font-weight:700; }
 .badge.macro { color: var(--amber); border-color: var(--amber-dim); }
 .empty { color: var(--muted); padding: 20px; text-align:center; font-size: 12px; }
