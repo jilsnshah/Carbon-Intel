@@ -19,6 +19,7 @@ Formula:
   Confidence = 0.4 * V_norm + 0.3 * D_norm + 0.3 * A_norm
 """
 
+import os
 import json
 import math
 import time
@@ -75,6 +76,14 @@ DECAY_LAMBDA = math.log(2) / DECAY_HALFLIFE   # λ = ln(2) / t_half
 _theme_embeddings: Optional[dict] = None
 _embed_model = None   # cached SentenceTransformer — loaded ONCE, reused every article
 
+# Embedding theme-fallback is OFF by default. It loads sentence-transformers +
+# torch (~1GB) and runs an encode per dictionary-miss macro article; during a
+# full Kafka backlog replay that blew the container past the Docker VM memory
+# ceiling and the engine was SIGKILLed (exit 137) in a restart loop. Dictionary
+# classification handles the common case; misses fall back to "General".
+# Set USE_EMBED_FALLBACK=1 (with adequate memory) to re-enable ML classification.
+_EMBED_ENABLED = os.environ.get("USE_EMBED_FALLBACK", "0") == "1"
+
 def _get_embed_model():
     """
     Load the sentence-transformers model exactly once and cache it globally.
@@ -103,7 +112,7 @@ def _get_theme_embeddings() -> dict:
         model = _get_embed_model()
         _theme_embeddings = {}
         for theme, description in THEME_DESCS.items():
-            _theme_embeddings[theme] = model.encode(description, normalize_embeddings=True)
+            _theme_embeddings[theme] = model.encode(description, normalize_embeddings=True, show_progress_bar=False)
         print(f"✅ Theme embeddings ready for {len(_theme_embeddings)} themes.")
         return _theme_embeddings
     except ImportError:
@@ -141,7 +150,7 @@ def _classify_theme_embedding(text: str) -> tuple[str, float]:
     try:
         import numpy as np
         model = _get_embed_model()   # reuse the cached model — no per-call reload
-        query_vec = model.encode(text, normalize_embeddings=True)
+        query_vec = model.encode(text, normalize_embeddings=True, show_progress_bar=False)
 
         best_theme, best_sim = "General", 0.0
         for theme, theme_vec in embeddings.items():
@@ -222,9 +231,13 @@ def classify_macro_theme(title: str) -> str:
     if theme:
         return theme
 
-    # Stage 2: ML embedding fallback
-    theme, _sim = _classify_theme_embedding(text)
-    return theme
+    # Stage 2: ML embedding fallback (only if explicitly enabled — see _EMBED_ENABLED)
+    if _EMBED_ENABLED:
+        theme, _sim = _classify_theme_embedding(text)
+        return theme
+
+    # Stage 3: default
+    return "General"
 
 @pw.udf
 def compute_latency_ms(inserted_at_val: int) -> float:
@@ -255,9 +268,15 @@ def get_current_timestamp_ms(dummy: int) -> int:
 # Kafka Config
 # ---------------------------------------------------------------------------
 KAFKA_SERVERS = "kafka:9092"
+# Ephemeral consumer group per process start: with no durable Pathway state,
+# every start must replay Kafka from the beginning to rebuild the full window /
+# snapshot state (24h aggregates, 5008 projects). A fresh group.id has no
+# committed offset, so auto.offset.reset=earliest replays everything and the
+# serving tables are always correct after a restart. (Trade-off: slower cold
+# start while it reprocesses the backlog.)
 KAFKA_SETTINGS = {
     "bootstrap.servers": KAFKA_SERVERS,
-    "group.id": "carbon_market_intelligence_v2",
+    "group.id": f"carbon_market_intelligence_{int(time.time())}",
     "auto.offset.reset": "earliest",
 }
 
@@ -272,8 +291,12 @@ def build_pipeline():
     print(f"   Config: alpha={ALPHA}, beta={BETA}, decay_λ={DECAY_LAMBDA:.4f}")
     print(f"   Thresholds: risk>{RISK_THRESHOLD}, confidence>{CONF_THRESHOLD}")
 
-    # Precompute theme embeddings at startup
-    _get_theme_embeddings()
+    # Precompute theme embeddings at startup (only if the ML fallback is enabled;
+    # otherwise we never touch torch/sentence-transformers → far lower memory).
+    if _EMBED_ENABLED:
+        _get_theme_embeddings()
+    else:
+        print("ℹ️  Embedding theme-fallback disabled (dictionary-only). Set USE_EMBED_FALLBACK=1 to enable.")
 
     # ------------------------------------------------------------------
     # 1. READ KAFKA STREAMS (Debezium CDC)
@@ -808,19 +831,8 @@ def build_pipeline():
 if __name__ == "__main__":
     build_pipeline()
     print("🚀 Starting Pathway Engine...")
-    # Persistence: checkpoint operator state + Kafka input positions to disk so a
-    # restart RESUMES the 24h/1h window state instead of losing it (which would
-    # make velocity/confidence/rolling_sentiment wrong for hours). The storage
-    # dir is a Docker volume so it survives container recreation.
-    #
-    # NOTE: the persisted snapshot is tied to the dataflow graph. If the graph
-    # changes (schema/operator edits), clear PATHWAY_PERSISTENCE_DIR before
-    # restarting or Pathway will refuse to restore an incompatible snapshot.
-    import os
-    _persist_dir = os.environ.get("PATHWAY_PERSISTENCE_DIR", "/app/pathway-storage")
-    pw.run(
-        persistence_config=pw.persistence.Config(
-            pw.persistence.Backend.filesystem(_persist_dir),
-            snapshot_interval_ms=5000,
-        )
-    )
+    # Stream continuously. State is rebuilt from Kafka on each start via the
+    # ephemeral consumer group (see KAFKA_SETTINGS) — this keeps analytics
+    # correct after a restart without Pathway filesystem persistence, which in
+    # this version replayed its snapshot and then exited, causing a restart loop.
+    pw.run()

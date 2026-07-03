@@ -11,6 +11,37 @@ const dir = (v) => (v == null ? 'flat' : v > 0 ? 'up' : v < 0 ? 'down' : 'flat')
 const sc = (s) => (s == null ? 'neu' : s > 0.05 ? 'pos' : s < -0.05 ? 'neg' : 'neu')
 const sl = (s) => (s == null ? 'NEU' : s > 0.05 ? 'POS' : s < -0.05 ? 'NEG' : 'NEU')
 const riskCls = (r) => (r == null ? 'flat' : r >= 0.4 ? 'risk-hi' : r >= 0.2 ? 'risk-md' : 'risk-lo')
+// pipeline latency (ms) → compact human string
+function latency(ms) {
+  const n = Number(ms)
+  if (isNaN(n) || n < 0) return '—'
+  if (n < 1000) return `${Math.round(n)}ms`
+  if (n < 60000) return `${(n / 1000).toFixed(1)}s`
+  if (n < 3600000) return `${Math.round(n / 60000)}m`
+  return `${Math.round(n / 3600000)}h`
+}
+
+// FlashNum — remembers its previous value and briefly flashes the cell on change
+// (green up / red down / amber neutral), the classic terminal tick effect.
+function FlashNum({ value, digits = 2, signed = false, color = false }) {
+  const prev = React.useRef(value)
+  const [fl, setFl] = React.useState('')
+  React.useEffect(() => {
+    const p = prev.current
+    if (p != null && value != null && Number(value) !== Number(p)) {
+      setFl(value > p ? 'fl-up' : value < p ? 'fl-down' : 'fl-neu')
+      const t = setTimeout(() => setFl(''), 800)
+      prev.current = value
+      return () => clearTimeout(t)
+    }
+    prev.current = value
+  }, [value])
+  const txt = value == null || isNaN(value)
+    ? '—'
+    : `${signed && value >= 0 ? '+' : ''}${Number(value).toFixed(digits)}`
+  const cls = color ? dir(value) : ''
+  return <span className={`${cls} ${fl}`}>{txt}</span>
+}
 
 function Panel({ title, count, children }) {
   return (
@@ -52,13 +83,13 @@ function CompanyTable({ items }) {
       <tbody>{rows.map((c) => (
         <tr key={c.ticker}>
           <td className="l sym">{c.ticker}</td>
-          <td>{f(c.stock_price, 2)}</td>
-          <td className={dir(c.change_percent)}>{pct(c.change_percent)}</td>
-          <td className={riskCls(c.risk_score)}>{f(c.risk_score, 3)}</td>
-          <td>{f(c.velocity, 2)}</td>
-          <td>{f(c.confidence, 2)}</td>
-          <td>{c.articles_last_24h ?? c.article_count ?? '—'}</td>
-          <td className={dir(c.rolling_sentiment)}>{f(c.rolling_sentiment, 2)}</td>
+          <td><FlashNum value={c.stock_price} digits={2} /></td>
+          <td className={dir(c.change_percent)}><FlashNum value={c.change_percent} digits={2} signed /></td>
+          <td className={riskCls(c.risk_score)}><FlashNum value={c.risk_score} digits={3} /></td>
+          <td><FlashNum value={c.velocity} digits={2} /></td>
+          <td><FlashNum value={c.confidence} digits={2} /></td>
+          <td><FlashNum value={c.articles_last_24h ?? c.article_count} digits={0} /></td>
+          <td className={dir(c.rolling_sentiment)}><FlashNum value={c.rolling_sentiment} digits={2} /></td>
         </tr>
       ))}</tbody>
     </table>
@@ -128,15 +159,24 @@ function ProjectsTable({ items }) {
 }
 
 function News({ items }) {
+  const seen = React.useRef(null)
+  // ids present before this render; null on very first paint so we don't flash all
+  const prevSeen = seen.current
+  const ids = items.map((n) => n.news_id || n.title)
+  React.useEffect(() => { seen.current = new Set(ids) })
   if (!items.length) return <Empty w="live news" />
+  const isNew = (id) => prevSeen != null && !prevSeen.has(id)
   return (
     <div className="news">{items.map((n) => (
-      <div className="n" key={n.news_id || n.title}>
+      <div className={`n ${isNew(n.news_id || n.title) ? 'new' : ''}`} key={n.news_id || n.title}>
         <div className="h">{n.link ? <a href={n.link} target="_blank" rel="noreferrer">{n.title}</a> : n.title}</div>
         <div className="m">
           <span>{n.source}</span>
           <span className={`tag ${n.classification === 'company' ? 'company' : 'macro'}`}>{n.classification === 'company' ? (n.ticker || 'CO') : (n.theme || 'MACRO')}</span>
           <span className={`tag ${sc(n.sentiment_score)}`}>{sl(n.sentiment_score)}</span>
+          {n.pipeline_latency_ms != null && n.pipeline_latency_ms >= 0
+            ? <span className="lat" title="pipeline latency (scrape → serving)">⚡ {latency(n.pipeline_latency_ms)}</span>
+            : null}
         </div>
       </div>
     ))}</div>
