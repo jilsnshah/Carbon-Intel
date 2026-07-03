@@ -33,6 +33,16 @@ function mergeNews(incoming, existing) {
   return [...map.values()].sort((a, b) => (Number(b.inserted_at) || 0) - (Number(a.inserted_at) || 0))
 }
 
+// publication → capture latency: how long after the article's published time our
+// scraper actually ingested it (inserted_at). Reflects real scraper freshness,
+// unlike the ~1s scrape→serving pipeline latency.
+function captureLatencyMs(n) {
+  const pub = Date.parse(n.published || n.date)
+  const ins = Number(n.inserted_at) / 1000   // micros → ms
+  if (isNaN(pub) || !ins) return null
+  return Math.max(0, ins - pub)
+}
+
 // pipeline latency (ms) → compact human string
 function latency(ms) {
   const n = Number(ms)
@@ -180,7 +190,7 @@ function ProjectsTable({ items }) {
   )
 }
 
-function News({ items, onLoadMore, loadingMore }) {
+function News({ items, onLoadMore, loadingMore, impactMap }) {
   const seen = React.useRef(null)
   // newest-first, defensively (backend already sorts inserted_at DESC)
   const rows = [...items].sort((a, b) => (Number(b.inserted_at) || 0) - (Number(a.inserted_at) || 0))
@@ -200,9 +210,21 @@ function News({ items, onLoadMore, loadingMore }) {
           <span>{n.source}</span>
           <span className={`tag ${n.classification === 'company' ? 'company' : 'macro'}`}>{n.classification === 'company' ? (n.ticker || 'CO') : (n.theme || 'MACRO')}</span>
           <span className={`tag ${sc(n.sentiment_score)}`}>{sl(n.sentiment_score)}</span>
-          {n.pipeline_latency_ms != null && n.pipeline_latency_ms >= 0
-            ? <span className="lat" title="pipeline latency (scrape → serving)">⚡ {latency(n.pipeline_latency_ms)}</span>
-            : null}
+          {(() => {
+            const imp = impactMap && n.news_id ? impactMap.get(n.news_id) : null
+            if (!imp) return null
+            if (imp.status !== 'MEASURED') {
+              return <span className="react pend" title={`price reaction pending · ${imp.market_session}`}>Δ pend{imp.market_session !== 'REGULAR' ? '·' + imp.market_session.toLowerCase().replace('_', '') : ''}</span>
+            }
+            const r = Number(imp.reaction_pct) || 0
+            return <span className={`react ${r > 0 ? 'up' : r < 0 ? 'down' : 'flat'}`}
+              title={`${imp.ticker}: ${f(imp.price_before, 2)} → ${f(imp.price_after, 2)} in ${imp.market_session}`}>
+              Δ {r >= 0 ? '+' : ''}{r.toFixed(2)}%</span>
+          })()}
+          {(() => {
+            const cl = captureLatencyMs(n)
+            return cl != null ? <span className="lat" title="publication → captured by scraper (RSS poll lag)">⚡ {latency(cl)}</span> : null
+          })()}
         </div>
       </div>
       )
@@ -222,12 +244,13 @@ function ImpactTable({ items }) {
   return (
     <table>
       <thead><tr>
-        <th className="l">TKR</th><th className="l">HEADLINE</th><th>BEFORE</th><th>AFTER</th><th>REACT%</th><th className="l">SESSION</th>
+        <th className="l">TKR</th><th className="l">HEADLINE</th><th>SENT</th><th>BEFORE</th><th>AFTER</th><th>REACT%</th><th className="l">SESSION</th>
       </tr></thead>
       <tbody>{rows.map((e) => (
         <tr key={e.news_id}>
           <td className="l sym">{e.ticker}</td>
-          <td className="l" style={{ maxWidth: 300, overflow: 'hidden', textOverflow: 'ellipsis' }}>{e.title}</td>
+          <td className="l" style={{ maxWidth: 260, overflow: 'hidden', textOverflow: 'ellipsis' }}>{e.title}</td>
+          <td className={dir(e.sentiment_score)} title={sl(e.sentiment_score)}>{f(e.sentiment_score, 2)}</td>
           <td>{f(e.price_before, 2)}</td>
           <td>{f(e.price_after, 2)}</td>
           <td className={dir(e.reaction_pct)}>{e.status === 'PENDING' ? '· pend ·' : `${(Number(e.reaction_pct) >= 0 ? '+' : '')}${f(e.reaction_pct, 2)}`}</td>
@@ -290,6 +313,13 @@ export default function App() {
     }
   }, [])
 
+  // news_id → price-reaction, for inline display in the live feed
+  const impactMap = React.useMemo(() => {
+    const m = new Map()
+    for (const i of impact) if (i.news_id) m.set(i.news_id, i)
+    return m
+  }, [impact])
+
   const sent = analytics?.news?.by_sentiment || {}
   const totalNews = analytics?.news?.total ?? news.length
   const tz = (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone } catch { return 'local' } })()
@@ -316,14 +346,10 @@ export default function App() {
 
         <div className="grid">
           <Panel title="Company Risk" count={companies.length}><CompanyTable items={companies} /></Panel>
-          <Panel title="Live News" count={news.length}><News items={news} onLoadMore={loadMore} loadingMore={loadingMore} /></Panel>
+          <Panel title="Live News" count={news.length}><News items={news} onLoadMore={loadMore} loadingMore={loadingMore} impactMap={impactMap} /></Panel>
           <Panel title="Macro Trends" count={macro.length}><MacroTable items={macro} /></Panel>
           <Panel title="High-Impact Events" count={highImpact.length}><HighImpactTable items={highImpact} /></Panel>
           <Panel title="Carbon Projects" count={projects.length}><ProjectsTable items={projects} /></Panel>
-          <section className="panel span2">
-            <div className="hdr">News → Price Reaction<span className="c">{impact.length}</span></div>
-            <div className="content"><ImpactTable items={impact} /></div>
-          </section>
         </div>
       </div>
 

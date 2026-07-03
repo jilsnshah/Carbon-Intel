@@ -95,6 +95,11 @@ tbody tr:hover { background: #0f0f0f; }
 .tag.neg { color: var(--down); border-color:#5e1c19; }
 .tag.neu { color: var(--muted); }
 .hl { color: var(--muted); font-size: 10.5px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.react { font-size: 10.5px; font-weight: 700; padding: 0 6px; border: 1px solid var(--border); border-radius: 2px; white-space: nowrap; }
+.react.up { color: var(--up); border-color:#164a1a; }
+.react.down { color: var(--down); border-color:#5e1c19; }
+.react.flat { color: var(--muted); }
+.react.pend { color: var(--amber); border-color: var(--amber-dim); font-weight: 600; }
 .lat { color: var(--cyan); font-size: 10px; margin-left: auto; white-space: nowrap; }
 .ntime { color: var(--amber); font-weight: 700; margin-right: 7px; font-variant-numeric: tabular-nums; }
 .loadmore { text-align: center; padding: 8px; margin: 4px 6px 8px; color: var(--amber); border: 1px solid var(--border); cursor: pointer; font-size: 11px; letter-spacing: .5px; text-transform: uppercase; user-select: none; }
