@@ -1,6 +1,7 @@
 import re
 import uuid
 import random
+import hashlib
 import time
 
 import psycopg2
@@ -195,6 +196,11 @@ def run_verra_scraper(conn=None):
     for proj in all_projects:
         try:
             proj_id = str(proj.get("resourceIdentifier"))
+            # Deterministic per-project seed (stable across scraper restarts —
+            # Python's hash() is salted, md5 is not). Used for any synthetic
+            # values so re-scraping the same project yields identical rows and
+            # produces NO phantom UPDATE / CDC event.
+            seed = int(hashlib.md5(proj_id.encode()).hexdigest()[:8], 16)
             proj_name = proj.get("resourceName", f"Project {proj_id}")
             registry_status = proj.get("resourceStatus", "ACTIVE")
             proj_country = proj.get("country", "Global")
@@ -209,13 +215,13 @@ def run_verra_scraper(conn=None):
             
             # Get credits
             available_credits = 0
-            if "creditsIssued" in proj:
+            if "creditsIssued" in proj and proj.get("creditsIssued") is not None:
                 try:
                     available_credits = int(float(proj.get("creditsIssued", 0)))
                 except (ValueError, TypeError):
-                    available_credits = random.randint(10000, 500000)
+                    available_credits = 10000 + (seed % 490000)
             else:
-                available_credits = random.randint(10000, 500000)
+                available_credits = 10000 + (seed % 490000)
 
             # Determine methodology
             methodology = "Verra VCS"
@@ -245,9 +251,10 @@ def run_verra_scraper(conn=None):
                 "Grassland Conservation": 11.30
             }
             price = base_prices.get(category, 10.00)
-            
-            # Add some variance
-            price = round(price + random.uniform(-2, 2), 2)
+
+            # Deterministic per-project variance (NOT a per-cycle random walk —
+            # that rewrote all ~5000 rows every minute → 5000 CDC events/min).
+            price = round(price + ((seed % 400) - 200) / 100.0, 2)
 
             # Get image
             image_url = get_placeholder_image(category)
@@ -273,7 +280,16 @@ def run_verra_scraper(conn=None):
                     available_credits=EXCLUDED.available_credits,
                     category=EXCLUDED.category,
                     registry_status=EXCLUDED.registry_status,
-                    updated_at=NOW();
+                    updated_at=NOW()
+                WHERE (
+                    verra.project_name, verra.description, verra.methodology,
+                    verra.country, verra.vintage, verra.price,
+                    verra.available_credits, verra.category, verra.registry_status
+                ) IS DISTINCT FROM (
+                    EXCLUDED.project_name, EXCLUDED.description, EXCLUDED.methodology,
+                    EXCLUDED.country, EXCLUDED.vintage, EXCLUDED.price,
+                    EXCLUDED.available_credits, EXCLUDED.category, EXCLUDED.registry_status
+                );
                 """,
                 (
                     f"VCS-{proj_id}",

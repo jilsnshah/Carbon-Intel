@@ -126,7 +126,7 @@ services:
               "slot.name": "carbon_slot",
               "plugin.name": "pgoutput",
               "publication.autocreate.mode": "filtered",
-              "table.include.list": "public.verra,public.carbonmark,public.finance,public.news",
+              "table.include.list": "public.verra,public.finance,public.news",
               "topic.prefix": "carbon"
             }
           }'
@@ -158,6 +158,7 @@ services:
     volumes:
       - ./backend/carbon-intelligence/server/output:/app/output
       - ./backend/config:/config:ro
+      - pathway_storage:/app/pathway-storage   # persistence: survive restarts
     restart: always
 
   # Data Scrapers
@@ -210,3 +211,4 @@ services:
 
 volumes:
   postgres_data:
+  pathway_storage:

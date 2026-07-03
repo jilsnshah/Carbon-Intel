@@ -284,6 +284,7 @@ def build_pipeline():
         format="json",
         schema=DebeziumMessageSchema,
         autocommit_duration_ms=1000,
+        name="kafka_finance",          # stable persistence id
     )
     news_raw = pw.io.kafka.read(
         rdkafka_settings=KAFKA_SETTINGS,
@@ -291,12 +292,14 @@ def build_pipeline():
         format="json",
         schema=DebeziumMessageSchema,
         autocommit_duration_ms=1000,
+        name="kafka_news",             # stable persistence id
     )
     verra_raw = pw.io.kafka.read(
         rdkafka_settings=KAFKA_SETTINGS,
         topic="carbon.public.verra",
         format="json",
         schema=DebeziumMessageSchema,
+        name="kafka_verra",            # stable persistence id
         autocommit_duration_ms=1000,
     )
 
@@ -754,39 +757,44 @@ def build_pipeline():
         postgres_settings=postgres_settings,
         table_name="enriched_news",
         output_table_type="snapshot",
-        primary_key=[out_enriched_news.news_id]
+        primary_key=[out_enriched_news.news_id],
+        name="pg_enriched_news",
     )
-    
+
     pw.io.postgres.write(
         out_company_risk.filter(pw.this.ticker.is_not_none()),
         postgres_settings=postgres_settings,
         table_name="company_risk",
         output_table_type="snapshot",
-        primary_key=[out_company_risk.ticker]
+        primary_key=[out_company_risk.ticker],
+        name="pg_company_risk",
     )
-    
+
     pw.io.postgres.write(
         out_macro_trends.filter(pw.this.theme.is_not_none()),
         postgres_settings=postgres_settings,
         table_name="macro_trends",
         output_table_type="snapshot",
-        primary_key=[out_macro_trends.theme]
+        primary_key=[out_macro_trends.theme],
+        name="pg_macro_trends",
     )
-    
+
     pw.io.postgres.write(
         out_high_impact_events.filter(pw.this.event_id.is_not_none()),
         postgres_settings=postgres_settings,
         table_name="high_impact_events",
         output_table_type="snapshot",
-        primary_key=[out_high_impact_events.event_id]
+        primary_key=[out_high_impact_events.event_id],
+        name="pg_high_impact_events",
     )
-    
+
     pw.io.postgres.write(
         verra.filter(pw.this.project_id.is_not_none()),
         postgres_settings=postgres_settings,
         table_name="projects",
         output_table_type="snapshot",
-        primary_key=[verra.project_id]
+        primary_key=[verra.project_id],
+        name="pg_projects",
     )
 
     print("✅ Market Intelligence Pipeline ready.")
@@ -800,4 +808,19 @@ def build_pipeline():
 if __name__ == "__main__":
     build_pipeline()
     print("🚀 Starting Pathway Engine...")
-    pw.run()
+    # Persistence: checkpoint operator state + Kafka input positions to disk so a
+    # restart RESUMES the 24h/1h window state instead of losing it (which would
+    # make velocity/confidence/rolling_sentiment wrong for hours). The storage
+    # dir is a Docker volume so it survives container recreation.
+    #
+    # NOTE: the persisted snapshot is tied to the dataflow graph. If the graph
+    # changes (schema/operator edits), clear PATHWAY_PERSISTENCE_DIR before
+    # restarting or Pathway will refuse to restore an incompatible snapshot.
+    import os
+    _persist_dir = os.environ.get("PATHWAY_PERSISTENCE_DIR", "/app/pathway-storage")
+    pw.run(
+        persistence_config=pw.persistence.Config(
+            pw.persistence.Backend.filesystem(_persist_dir),
+            snapshot_interval_ms=5000,
+        )
+    )
