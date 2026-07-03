@@ -1,6 +1,5 @@
 import React from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { Plus, ExternalLink, Trash2, X, Sparkles, Activity, Globe } from "lucide-react";
 import { Activity, Globe, Leaf, TrendingUp, AlertTriangle, ShieldAlert, Sparkles, Zap, ArrowUpRight, ArrowDownRight, ExternalLink, Plus, Trash2, X } from "lucide-react";
 import DashboardChatSidebar from "../components/DashboardChatSidebar";
 import { ThemeContext } from "../context/ThemeContext";

@@ -250,8 +250,38 @@ KAFKA_SETTINGS = {
     "auto.offset.reset": "earliest",
 }
 
+# ---------------------------------------------------------------------------
+# Pipeline Helpers (for Pathway 0.2.0 compatibility)
+# ---------------------------------------------------------------------------
+def extract_after_str(payload: Any, key: str) -> str:
+    if isinstance(payload, dict) and "after" in payload and isinstance(payload["after"], dict):
+        val = payload["after"].get(key)
+        return str(val) if val is not None else ""
+    return ""
+
+def extract_after_float(payload: Any, key: str) -> float:
+    if isinstance(payload, dict) and "after" in payload and isinstance(payload["after"], dict):
+        val = payload["after"].get(key)
+        try:
+            return float(val) if val is not None else 0.0
+        except ValueError:
+            return 0.0
+    return 0.0
+
+def extract_after_int(payload: Any, key: str) -> int:
+    if isinstance(payload, dict) and "after" in payload and isinstance(payload["after"], dict):
+        val = payload["after"].get(key)
+        try:
+            return int(val) if val is not None else 0
+        except ValueError:
+            return 0
+    return 0
+
+def has_after(payload: Any) -> bool:
+    return isinstance(payload, dict) and payload.get("after") is not None
+
 class DebeziumMessageSchema(pw.Schema):
-    payload: dict
+    payload: Anydict
 
 # ---------------------------------------------------------------------------
 # Pipeline
@@ -292,39 +322,37 @@ def build_pipeline():
     # ------------------------------------------------------------------
     # 2. EXTRACT FIELDS
     # ------------------------------------------------------------------
-    finance = finance_raw.filter(pw.this.payload["after"].is_not_none()).select(
-        ticker         = pw.coalesce(pw.this.payload["after"]["ticker"].as_str(), ""),
-        company_name   = pw.this.payload["after"]["company_name"].as_str(),
-        stock_price    = pw.this.payload["after"]["stock_price"].as_float(),
-        change_percent = pw.this.payload["after"]["change_percent"].as_float(),
-        market_cap     = pw.this.payload["after"]["market_cap"].as_str(),
-        industry       = pw.this.payload["after"]["industry"].as_str(),
-        timestamp      = pw.this.payload["after"]["timestamp"].as_int(),
+    finance = finance_raw.filter(pw.apply(has_after, pw.this.payload)).select(
+        ticker         = pw.apply(extract_after_str, pw.this.payload, "ticker"),
+        company_name   = pw.apply(extract_after_str, pw.this.payload, "company_name"),
+        stock_price    = pw.apply(extract_after_float, pw.this.payload, "stock_price"),
+        change_percent = pw.apply(extract_after_float, pw.this.payload, "change_percent"),
+        market_cap     = pw.apply(extract_after_str, pw.this.payload, "market_cap"),
+        industry       = pw.apply(extract_after_str, pw.this.payload, "industry"),
+        timestamp      = pw.apply(extract_after_int, pw.this.payload, "timestamp"),
     )
 
-    news = news_raw.filter(pw.this.payload["after"].is_not_none()).select(
-        news_id        = pw.coalesce(pw.this.payload["after"]["id"].as_str(), ""),
-        title          = pw.this.payload["after"]["title"].as_str(),
-        summary        = pw.this.payload["after"]["summary"].as_str(),
-        published      = pw.this.payload["after"]["published"].as_str(),
-        source         = pw.this.payload["after"]["source"].as_str(),
-        link           = pw.this.payload["after"]["link"].as_str(),
-        classification = pw.this.payload["after"]["classification"].as_str(),
-        ticker         = pw.coalesce(
-                             pw.this.payload["after"]["ticker"].as_str(), ""
-                         ),
-        sentiment_score = pw.this.payload["after"]["sentiment_score"].as_float(),
-        inserted_at    = pw.coalesce(pw.this.payload["after"]["inserted_at"].as_int(), 0),
+    news = news_raw.filter(pw.apply(has_after, pw.this.payload)).select(
+        news_id        = pw.apply(extract_after_str, pw.this.payload, "id"),
+        title          = pw.apply(extract_after_str, pw.this.payload, "title"),
+        summary        = pw.apply(extract_after_str, pw.this.payload, "summary"),
+        published      = pw.apply(extract_after_str, pw.this.payload, "published"),
+        source         = pw.apply(extract_after_str, pw.this.payload, "source"),
+        link           = pw.apply(extract_after_str, pw.this.payload, "link"),
+        classification = pw.apply(extract_after_str, pw.this.payload, "classification"),
+        ticker         = pw.apply(extract_after_str, pw.this.payload, "ticker"),
+        sentiment_score = pw.apply(extract_after_float, pw.this.payload, "sentiment_score"),
+        inserted_at    = pw.apply(extract_after_int, pw.this.payload, "inserted_at"),
     )
 
-    verra = verra_raw.filter(pw.this.payload["after"].is_not_none()).select(
-        project_id     = pw.coalesce(pw.this.payload["after"]["project_id"].as_str(), ""),
-        project_name   = pw.this.payload["after"]["project_name"].as_str(),
-        country        = pw.this.payload["after"]["country"].as_str(),
-        vintage        = pw.this.payload["after"]["vintage"].as_int(),
-        price          = pw.this.payload["after"]["price"].as_float(),
-        available_credits = pw.this.payload["after"]["available_credits"].as_int(),
-        category       = pw.this.payload["after"]["category"].as_str(),
+    verra = verra_raw.filter(pw.apply(has_after, pw.this.payload)).select(
+        project_id     = pw.apply(extract_after_str, pw.this.payload, "project_id"),
+        project_name   = pw.apply(extract_after_str, pw.this.payload, "project_name"),
+        country        = pw.apply(extract_after_str, pw.this.payload, "country"),
+        vintage        = pw.apply(extract_after_int, pw.this.payload, "vintage"),
+        price          = pw.apply(extract_after_float, pw.this.payload, "price"),
+        available_credits = pw.apply(extract_after_int, pw.this.payload, "available_credits"),
+        category       = pw.apply(extract_after_str, pw.this.payload, "category"),
     )
 
     # ------------------------------------------------------------------

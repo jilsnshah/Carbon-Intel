@@ -13,7 +13,6 @@ export default defineConfig({
         manualChunks: {
           'react-vendor': ['react', 'react-dom', 'react-router-dom'],
           'socket-vendor': ['socket.io-client'],
-          'chart-vendor': ['recharts'],
         },
       },
     },
