@@ -63,10 +63,19 @@ class DatabaseClient:
         return self._fetch_all("SELECT * FROM company_risk ORDER BY risk_score DESC NULLS LAST LIMIT %s", (limit,))
 
     def get_macro_trends(self, limit=30):
+        # macro_trends has no risk_score — sort by article_count (coverage = importance)
         return self._fetch_all("SELECT * FROM macro_trends ORDER BY article_count DESC NULLS LAST LIMIT %s", (limit,))
 
-    def get_projects(self, limit=5000):
-        return self._fetch_all("SELECT * FROM projects LIMIT %s", (limit,))
+    def get_projects(self, limit=5000, country=None):
+        # limit stays first so positional callers (get_analytics) keep working;
+        # `country` accepted (keyword) for interface compatibility with services.
+        # projects has no updated_at — sort by price DESC as a stable business ordering.
+        if country:
+            return self._fetch_all(
+                "SELECT * FROM projects WHERE country = %s ORDER BY price DESC NULLS LAST LIMIT %s",
+                (country, limit),
+            )
+        return self._fetch_all("SELECT * FROM projects ORDER BY price DESC NULLS LAST LIMIT %s", (limit,))
 
     def get_high_impact_events(self, limit=50):
         return self._fetch_all("SELECT * FROM high_impact_events ORDER BY risk_score DESC NULLS LAST LIMIT %s", (limit,))
@@ -79,8 +88,13 @@ class DatabaseClient:
     def get_news(self, limit=50):
         return self.get_enriched_news(limit)
 
-    def get_finance(self):
-        return self.get_companies(100)
+    def get_finance(self, ticker=None):
+        # Serving DB has no dedicated finance table; company_risk is the source of
+        # truth for per-ticker market state. `ticker` accepted for interface
+        # compatibility with the watchlist/company services.
+        if ticker:
+            return self._fetch_all("SELECT * FROM company_risk WHERE ticker = %s", (ticker,))
+        return self.get_companies(1000)
 
     def get_company_risk(self, limit=50):
         return self.get_companies(limit)
@@ -91,18 +105,20 @@ class DatabaseClient:
         news = self.get_enriched_news(1000)
         projects = self.get_projects(5000)
         
-        # Recalculate simple counts
-        positive_news = len([n for n in news if n.get('sentiment') == 'Positive'])
-        negative_news = len([n for n in news if n.get('sentiment') == 'Negative'])
-        neutral_news = len([n for n in news if n.get('sentiment') == 'Neutral'])
-        
-        valid_projects = [p for p in projects if p.get('price')]
-        total_supply = sum([p.get('available_credits', 0) for p in projects])
-        avg_price = sum([p.get('price', 0) for p in valid_projects]) / len(valid_projects) if valid_projects else 0
+        # Derive sentiment buckets from the numeric VADER score (enriched_news has
+        # sentiment_score, not a 'sentiment' label).
+        def _bucket(n):
+            s = n.get('sentiment_score')
+            if s is None:
+                return 'neutral'
+            return 'positive' if s > 0.05 else ('negative' if s < -0.05 else 'neutral')
+        positive_news = sum(1 for n in news if _bucket(n) == 'positive')
+        negative_news = sum(1 for n in news if _bucket(n) == 'negative')
+        neutral_news  = sum(1 for n in news if _bucket(n) == 'neutral')
         
         return {
             'analytics': {},
-            'projects': {'total': len(projects), 'total_supply': total_supply, 'avg_price': avg_price},
+            'projects': {'total': len(projects)},
             'finance': {'total_tickers': len(companies)},
             'news': {'total': len(news), 'by_sentiment': {'positive': positive_news, 'negative': negative_news, 'neutral': neutral_news}}
         }
