@@ -207,6 +207,7 @@ def background_data_pusher():
         'macro_trends_updated':      (lambda: db_client.get_macro_trends(limit=30),         'macro_trends_updated'),
         'high_impact_events_updated':(lambda: db_client.get_high_impact_events(limit=20),   'high_impact_events_updated'),
         'projects_updated':          (lambda: db_client.get_projects(limit=1000),           'projects_updated'),
+        'news_impact_updated':       (lambda: db_client.get_news_impact(limit=50),          'news_impact_updated'),
     }
     
     # Last-broadcast hash per channel — used to suppress unchanged broadcasts
@@ -243,6 +244,10 @@ def background_data_pusher():
                     continue
                 fetcher, event_name = TABLE_FETCHERS[channel]
                 try:
+                    # persist measured price-reactions before serving them (Pathway
+                    # owns/recreates news_impact, so the durable copy lives here)
+                    if channel == 'news_impact_updated':
+                        db_client.sync_news_impact_history()
                     rows = fetcher()
                     # Stable serialisation for hash comparison
                     serialized = json.dumps(rows, sort_keys=True, default=str)
@@ -455,6 +460,13 @@ def get_macro_trends():
     limit = request.args.get('limit', 30, type=int)
     trends = db_client.get_macro_trends(limit=limit)
     return jsonify({'themes': trends, 'count': len(trends)})
+
+@app.route('/api/news/impact', methods=['GET'])
+def get_news_impact():
+    """News → price-reaction scores (temporal as-of join output)."""
+    limit = request.args.get('limit', 50, type=int)
+    rows = db_client.get_news_impact(limit=limit)
+    return jsonify({'impacts': rows, 'count': len(rows)})
 
 @app.route('/api/news/enriched', methods=['GET'])
 def get_enriched_news():

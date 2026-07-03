@@ -265,6 +265,79 @@ def get_current_timestamp_ms(dummy: int) -> int:
     return int(time.time() * 1000)
 
 # ---------------------------------------------------------------------------
+# News → Price-Reaction helpers (market-hours aware)
+# ---------------------------------------------------------------------------
+import os as _os
+IMPACT_WINDOW_MIN = int(_os.environ.get("IMPACT_WINDOW_MIN", "5"))   # trading minutes after the news to measure the move
+
+def _session_hours_utc(ticker: str):
+    # (open_h, open_m, close_h, close_m) in UTC. Approx (ignores DST/holidays).
+    if ticker.endswith(".NS"):   # NSE India 09:15–15:30 IST → 03:45–10:00 UTC
+        return (3, 45, 10, 0)
+    return (13, 30, 20, 0)        # US 09:30–16:00 ET (EDT) → 13:30–20:00 UTC
+
+def _classify_session(dt, ticker: str) -> str:
+    from datetime import timedelta
+    oh, om, ch, cm = _session_hours_utc(ticker)
+    o = dt.replace(hour=oh, minute=om, second=0, microsecond=0)
+    c = dt.replace(hour=ch, minute=cm, second=0, microsecond=0)
+    if dt.weekday() >= 5:
+        return "WEEKEND"
+    if dt < o:
+        return "PRE_MARKET"
+    if dt > c:
+        return "AFTER_HOURS"
+    return "REGULAR"
+
+@pw.udf
+def market_session(inserted_at: int, ticker: str) -> str:
+    from datetime import datetime, timezone
+    try:
+        return _classify_session(datetime.fromtimestamp(inserted_at / 1e6, tz=timezone.utc), ticker)
+    except Exception:
+        return "UNKNOWN"
+
+@pw.udf
+def measure_time_us(inserted_at: int, ticker: str) -> int:
+    """When to snapshot price_after (micros). Regular session → +N minutes
+    (capped at close). Otherwise → next session open + N minutes (defer the
+    measurement until the market can actually react)."""
+    from datetime import datetime, timezone, timedelta
+    try:
+        dt = datetime.fromtimestamp(inserted_at / 1e6, tz=timezone.utc)
+    except Exception:
+        return inserted_at
+    oh, om, ch, cm = _session_hours_utc(ticker)
+    o = dt.replace(hour=oh, minute=om, second=0, microsecond=0)
+    c = dt.replace(hour=ch, minute=cm, second=0, microsecond=0)
+    N = timedelta(minutes=IMPACT_WINDOW_MIN)
+    def _next_open(d):
+        nd = d
+        for _ in range(8):
+            nd = (nd + timedelta(days=1)).replace(hour=oh, minute=om, second=0, microsecond=0)
+            if nd.weekday() < 5:
+                return nd
+        return d
+    if dt.weekday() < 5 and o <= dt <= c:
+        m = min(dt + N, c)                 # in session → +N, capped at close
+    elif dt.weekday() < 5 and dt < o:
+        m = o + N                          # pre-market → open + N
+    else:
+        m = _next_open(dt) + N             # after-hours / weekend → next open + N
+    return int(m.timestamp() * 1e6)
+
+@pw.udf
+def compute_reaction(price_before: float, price_after: float) -> float:
+    if not price_before or price_before <= 0 or price_after is None:
+        return 0.0
+    return round((price_after - price_before) / price_before * 100.0, 4)
+
+@pw.udf
+def impact_status(measure_at_us: int, now_ms: int) -> str:
+    # MEASURED once wall-clock has passed the measurement time, else PENDING.
+    return "MEASURED" if (now_ms * 1000) >= measure_at_us else "PENDING"
+
+# ---------------------------------------------------------------------------
 # Kafka Config
 # ---------------------------------------------------------------------------
 KAFKA_SERVERS = "kafka:9092"
@@ -337,6 +410,9 @@ def build_pipeline():
         market_cap     = pw.this.payload["after"]["market_cap"].as_str(),
         industry       = pw.this.payload["after"]["industry"].as_str(),
         timestamp      = pw.this.payload["after"]["timestamp"].as_int(),
+        # event time of this price tick (Debezium micros) — used for the
+        # news→price-reaction as-of join.
+        updated_at     = pw.coalesce(pw.this.payload["after"]["updated_at"].as_int(), 0),
     )
 
     news = news_raw.filter(pw.this.payload["after"].is_not_none()).select(
@@ -517,6 +593,76 @@ def build_pipeline():
             pw.this.source_count,  # 24 hour unique source count
             pw.cast(float, 1.0),   # agreement = 1.0 for company stream
         ),
+    )
+
+    # ------------------------------------------------------------------
+    # 4e. NEWS → PRICE REACTION  (temporal as-of join of news vs price stream)
+    #     For each company article: price just BEFORE the news, and the price a
+    #     measurement window later — deferred to the next market open when the
+    #     news lands outside trading hours. Pathway's as-of join waits for the
+    #     price stream to reach the (possibly future) measurement time.
+    # ------------------------------------------------------------------
+    prices = finance.filter(pw.this.updated_at > 0).select(
+        ticker = pw.this.ticker,
+        p_ts   = pw.this.updated_at,
+        price  = pw.this.stock_price,
+    )
+
+    impact_src = company_enriched.filter(pw.this.ticker != "").select(
+        news_id   = pw.this.news_id,
+        ticker    = pw.this.ticker,
+        title     = pw.this.title,
+        source    = pw.this.source,
+        sentiment_score = pw.this.sentiment_score,
+        t_news    = pw.this.inserted_at,
+        t_measure = measure_time_us(pw.this.inserted_at, pw.this.ticker),
+        session   = market_session(pw.this.inserted_at, pw.this.ticker),
+    )
+
+    # price BEFORE the news (latest tick at/just before t_news)
+    imp_before = impact_src.asof_join(
+        prices,
+        impact_src.t_news, prices.p_ts,
+        impact_src.ticker == prices.ticker,
+        how = pw.JoinMode.LEFT,
+        direction = pw.temporal.Direction.BACKWARD,
+    ).select(
+        news_id = pw.left.news_id,
+        ticker = pw.left.ticker,
+        title = pw.left.title,
+        source = pw.left.source,
+        sentiment_score = pw.left.sentiment_score,
+        t_news = pw.left.t_news,
+        t_measure = pw.left.t_measure,
+        session = pw.left.session,
+        price_before = pw.coalesce(pw.right.price, 0.0),
+    )
+
+    # price AFTER (latest tick at/just before t_measure — deferred if in the future)
+    imp_after = imp_before.asof_join(
+        prices,
+        imp_before.t_measure, prices.p_ts,
+        imp_before.ticker == prices.ticker,
+        how = pw.JoinMode.LEFT,
+        direction = pw.temporal.Direction.BACKWARD,
+    ).select(
+        news_id = pw.left.news_id,
+        ticker = pw.left.ticker,
+        title = pw.left.title,
+        source = pw.left.source,
+        sentiment_score = pw.left.sentiment_score,
+        published_at = pw.left.t_news,
+        measured_at = pw.left.t_measure,
+        market_session = pw.left.session,
+        price_before = pw.left.price_before,
+        price_after = pw.coalesce(pw.right.price, 0.0),
+    )
+
+    news_impact = imp_after.select(
+        *pw.this,
+        reaction_pct = compute_reaction(pw.this.price_before, pw.this.price_after),
+        status = impact_status(pw.this.measured_at, get_current_timestamp_ms(pw.this.published_at)),
+        processing_timestamp = get_current_timestamp_ms(pw.this.published_at),
     )
 
     # ------------------------------------------------------------------
@@ -823,6 +969,20 @@ def build_pipeline():
         output_table_type="snapshot",
         primary_key=[verra.project_id],
         name="pg_projects",
+    )
+
+    # News → price-reaction (one row per company article, persisted so it survives
+    # a Pathway restart even though the price history is compacted out of Kafka).
+    pw.io.postgres.write(
+        # only real reactions: a price tick must exist at/before the news. Replayed
+        # historical articles have no price in the compacted stream -> price_before=0
+        # -> skipped (the persisted history table keeps previously-measured ones).
+        news_impact.filter((pw.this.news_id.is_not_none()) & (pw.this.price_before > 0.0)),
+        postgres_settings=postgres_settings,
+        table_name="news_impact",
+        output_table_type="snapshot",
+        primary_key=[news_impact.news_id],
+        name="pg_news_impact",
     )
 
     print("✅ Market Intelligence Pipeline ready.")

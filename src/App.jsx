@@ -1,7 +1,7 @@
 import React from 'react'
 import {
   getAnalytics, getEnrichedNews, getCompanyRisk, getMacroTrends, getHighImpact, getProjects,
-  connectSocket, onUpdate, CHANNEL,
+  getNewsImpact, connectSocket, onUpdate, CHANNEL,
 } from './services/api.js'
 
 // ── helpers ────────────────────────────────────────────────────────────────
@@ -214,6 +214,30 @@ function News({ items, onLoadMore, loadingMore }) {
   )
 }
 
+function ImpactTable({ items }) {
+  if (!items.length) return <Empty w="price reactions (measured a few min after each company headline)" />
+  // newest headline first — tracks the live feed; latest show PENDING, then flip
+  const rows = [...items].sort((a, b) => (Number(b.published_at) || 0) - (Number(a.published_at) || 0))
+  const sessCls = (s) => (s === 'REGULAR' ? 'up' : s === 'WEEKEND' ? 'down' : 'flat')
+  return (
+    <table>
+      <thead><tr>
+        <th className="l">TKR</th><th className="l">HEADLINE</th><th>BEFORE</th><th>AFTER</th><th>REACT%</th><th className="l">SESSION</th>
+      </tr></thead>
+      <tbody>{rows.map((e) => (
+        <tr key={e.news_id}>
+          <td className="l sym">{e.ticker}</td>
+          <td className="l" style={{ maxWidth: 300, overflow: 'hidden', textOverflow: 'ellipsis' }}>{e.title}</td>
+          <td>{f(e.price_before, 2)}</td>
+          <td>{f(e.price_after, 2)}</td>
+          <td className={dir(e.reaction_pct)}>{e.status === 'PENDING' ? '· pend ·' : `${(Number(e.reaction_pct) >= 0 ? '+' : '')}${f(e.reaction_pct, 2)}`}</td>
+          <td className="l"><span className={`tag ${sessCls(e.market_session)}`}>{e.market_session}</span></td>
+        </tr>
+      ))}</tbody>
+    </table>
+  )
+}
+
 // ── app ───────────────────────────────────────────────────────────────────────
 export default function App() {
   const [live, setLive] = React.useState(false)
@@ -227,6 +251,7 @@ export default function App() {
   const [macro, setMacro] = React.useState([])
   const [highImpact, setHighImpact] = React.useState([])
   const [projects, setProjects] = React.useState([])
+  const [impact, setImpact] = React.useState([])
 
   React.useEffect(() => {
     getAnalytics().then(setAnalytics).catch(() => {})
@@ -235,6 +260,7 @@ export default function App() {
     getMacroTrends(30).then(setMacro).catch(() => {})
     getHighImpact(20).then(setHighImpact).catch(() => {})
     getProjects(200).then(setProjects).catch(() => {})
+    getNewsImpact(50).then(setImpact).catch(() => {})
 
     connectSocket(setLive)
     // live update: merge the newest page into whatever is loaded (keeps older
@@ -244,6 +270,7 @@ export default function App() {
     onUpdate(CHANNEL.macro, (rows) => setMacro(rows))
     onUpdate(CHANNEL.highImpact, (rows) => setHighImpact(rows))
     onUpdate(CHANNEL.projects, (rows) => setProjects(rows))
+    onUpdate(CHANNEL.impact, (rows) => setImpact(rows))
 
     const t = setInterval(() => setClock(new Date()), 1000)
     return () => clearInterval(t)
@@ -293,6 +320,10 @@ export default function App() {
           <Panel title="Macro Trends" count={macro.length}><MacroTable items={macro} /></Panel>
           <Panel title="High-Impact Events" count={highImpact.length}><HighImpactTable items={highImpact} /></Panel>
           <Panel title="Carbon Projects" count={projects.length}><ProjectsTable items={projects} /></Panel>
+          <section className="panel span2">
+            <div className="hdr">News → Price Reaction<span className="c">{impact.length}</span></div>
+            <div className="content"><ImpactTable items={impact} /></div>
+          </section>
         </div>
       </div>
 

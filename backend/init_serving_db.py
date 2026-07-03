@@ -131,6 +131,25 @@ def create_schema_and_triggers():
         );
         """)
 
+        # news_impact — per-article price reaction (news → price-reaction temporal join)
+        cur.execute("""
+        CREATE TABLE IF NOT EXISTS news_impact (
+            news_id TEXT PRIMARY KEY,
+            ticker TEXT,
+            title TEXT,
+            source TEXT,
+            sentiment_score FLOAT,
+            published_at BIGINT,
+            measured_at BIGINT,
+            market_session TEXT,
+            price_before FLOAT,
+            price_after FLOAT,
+            reaction_pct FLOAT,
+            status TEXT,
+            processing_timestamp BIGINT
+        );
+        """)
+
         # 2. Statement-level NOTIFY trigger — fires ONCE per DML batch, not once per row.
         # This prevents flooding when Pathway writes snapshots (5000+ rows at once).
         cur.execute("""
@@ -146,7 +165,7 @@ def create_schema_and_triggers():
         """)
 
         # Attach statement-level trigger to all tables
-        tables = ['enriched_news', 'company_risk', 'macro_trends', 'projects', 'high_impact_events']
+        tables = ['enriched_news', 'company_risk', 'macro_trends', 'projects', 'high_impact_events', 'news_impact']
         for table in tables:
             cur.execute(f"DROP TRIGGER IF EXISTS trigger_notify_{table} ON {table};")
             cur.execute(f"""
@@ -160,6 +179,21 @@ def create_schema_and_triggers():
         #    legacy 50-row cap trigger if it exists from an earlier schema.
         cur.execute("DROP TRIGGER IF EXISTS trigger_limit_enriched_news ON enriched_news;")
         cur.execute("DROP FUNCTION IF EXISTS limit_enriched_news();")
+
+        # 3b. Persistent price-reaction history. Pathway OWNS/recreates the
+        #     news_impact table (a BEFORE trigger on it makes Pathway drop it), so
+        #     the durable copy lives in a separate table that Pathway never touches;
+        #     Flask upserts measured reactions into it (DatabaseClient.sync_news_impact_history).
+        cur.execute("""
+        CREATE TABLE IF NOT EXISTS news_impact_history (
+            news_id TEXT PRIMARY KEY, ticker TEXT, title TEXT, source TEXT,
+            sentiment_score FLOAT, published_at BIGINT, measured_at BIGINT,
+            market_session TEXT, price_before FLOAT, price_after FLOAT,
+            reaction_pct FLOAT, status TEXT, processing_timestamp BIGINT
+        );
+        """)
+        cur.execute("CREATE INDEX IF NOT EXISTS idx_nih_measured ON news_impact_history (measured_at DESC);")
+        cur.execute("CREATE INDEX IF NOT EXISTS idx_news_impact_pub ON news_impact (published_at DESC);")
 
         # Index to keep pagination (ORDER BY inserted_at DESC + cursor) fast.
         cur.execute("CREATE INDEX IF NOT EXISTS idx_enriched_news_inserted_at ON enriched_news (inserted_at DESC);")

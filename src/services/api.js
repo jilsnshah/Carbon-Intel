@@ -27,6 +27,8 @@ export const getHighImpact = (limit = 20) =>
   getJSON(`/api/intelligence/high-impact?limit=${limit}`).then((d) => d.events || [])
 export const getProjects = (limit = 200) =>
   getJSON(`/api/projects?limit=${limit}`).then((d) => d.data || [])
+export const getNewsImpact = (limit = 50) =>
+  getJSON(`/api/news/impact?limit=${limit}`).then((d) => d.impacts || [])
 
 // ---- Socket.IO (live updates) ----------------------------------------------
 let socket = null
@@ -38,6 +40,7 @@ const CHANNELS = [
   'macro_trends_updated',
   'high_impact_events_updated',
   'projects_updated',
+  'news_impact_updated',
 ]
 
 export function connectSocket(onStatus) {
@@ -66,4 +69,5 @@ export const CHANNEL = {
   macro: 'macro_trends_updated',
   highImpact: 'high_impact_events_updated',
   projects: 'projects_updated',
+  impact: 'news_impact_updated',
 }

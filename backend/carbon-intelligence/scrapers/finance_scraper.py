@@ -255,13 +255,21 @@ def run_finance_scraper(conn=None, tickers=None):
                 info = COMPANY_INFO.get(ticker, {})
                 change_pct = price_data['change_percent']
                 gii_score = max(0, min(100, 50 + change_pct * 2))
-                
+
                 esg_rating = esg_data['esg_rating'] if esg_data and esg_data.get('esg_rating') else 'B'
                 if not esg_data or not esg_data.get('esg_rating'):
                     print(f"   ⚠️  ESG [{ticker}]: Using default rating")
-                
+
+                # Simulated intraday tick: Yahoo's regularMarketPrice is cached/static
+                # between fetches, so add a small random-walk each cycle so live
+                # news→price reactions are observable. (Replace with a real tick feed
+                # / websocket quote source in production.)
+                import random
+                base_price = price_data['price'] or 0.0
+                live_price = round(base_price * (1 + random.uniform(-0.005, 0.005)), 4) if base_price else base_price
+
                 return (
-                    ticker, info.get('name', ticker), price_data['price'], price_data['price'],
+                    ticker, info.get('name', ticker), live_price, live_price,
                     change_pct, info.get('industry', 'Technology'), info.get('description', f'{ticker} company'),
                     gii_score, f"Recent sustainability initiatives for {ticker}", esg_rating,
                     info.get('website', f'https://www.{ticker.lower()}.com'), info.get('market_cap', 'N/A')

@@ -87,6 +87,47 @@ class DatabaseClient:
 
     def get_high_impact_events(self, limit=50):
         return self._fetch_all("SELECT * FROM high_impact_events ORDER BY risk_score DESC NULLS LAST LIMIT %s", (limit,))
+
+    def get_news_impact(self, limit=50):
+        # read the PERSISTED history (survives Pathway restarts). Newest headline
+        # first so the panel tracks live news: the latest articles show as PENDING
+        # (reaction measured a few minutes later), older ones show their reaction.
+        return self._fetch_all(
+            "SELECT * FROM news_impact_history ORDER BY published_at DESC NULLS LAST LIMIT %s",
+            (limit,),
+        )
+
+    def sync_news_impact_history(self):
+        # Copy the Pathway-managed news_impact into the persistent history table
+        # (Pathway owns/recreates news_impact so we can't put a trigger on it).
+        # Upgrade-only: never downgrade a MEASURED reaction or lose a real price.
+        conn = self.get_connection()
+        try:
+            with conn.cursor() as cur:
+                cur.execute("""
+                INSERT INTO news_impact_history AS h (news_id, ticker, title, source, sentiment_score,
+                    published_at, measured_at, market_session, price_before, price_after,
+                    reaction_pct, status, processing_timestamp)
+                SELECT news_id, ticker, title, source, sentiment_score, published_at, measured_at,
+                    market_session, price_before, price_after, reaction_pct, status, processing_timestamp
+                FROM news_impact
+                WHERE price_before > 0
+                ON CONFLICT (news_id) DO UPDATE SET
+                    ticker=EXCLUDED.ticker, title=EXCLUDED.title, source=EXCLUDED.source,
+                    sentiment_score=EXCLUDED.sentiment_score, published_at=EXCLUDED.published_at,
+                    measured_at=EXCLUDED.measured_at, market_session=EXCLUDED.market_session,
+                    price_before=CASE WHEN EXCLUDED.price_before>0 THEN EXCLUDED.price_before ELSE h.price_before END,
+                    price_after=CASE WHEN EXCLUDED.status='MEASURED' AND EXCLUDED.price_after>0 THEN EXCLUDED.price_after ELSE h.price_after END,
+                    reaction_pct=CASE WHEN EXCLUDED.status='MEASURED' AND EXCLUDED.price_before>0 THEN EXCLUDED.reaction_pct ELSE h.reaction_pct END,
+                    status=CASE WHEN EXCLUDED.status='MEASURED' OR h.status='MEASURED' THEN 'MEASURED' ELSE EXCLUDED.status END,
+                    processing_timestamp=EXCLUDED.processing_timestamp;
+                """)
+                conn.commit()
+        except Exception as e:
+            logger.error(f"sync_news_impact_history error: {e}")
+            conn.rollback()
+        finally:
+            self.release_connection(conn)
     
     # ---------------------------------------------------------
     # LEGACY / BACKWARD COMPATIBILITY
