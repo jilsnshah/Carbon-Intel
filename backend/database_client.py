@@ -98,9 +98,14 @@ class DatabaseClient:
         )
 
     def sync_news_impact_history(self):
-        # Copy the Pathway-managed news_impact into the persistent history table
-        # (Pathway owns/recreates news_impact so we can't put a trigger on it).
-        # Upgrade-only: never downgrade a MEASURED reaction or lose a real price.
+        # Persist + MEASURE price reactions into news_impact_history (Pathway owns
+        # news_impact so we can't trigger on it). Pathway supplies price_before
+        # (as-of price at the news time). The "after" side is measured HERE once
+        # the scheduled measurement time has passed, using the live company_risk
+        # price — Pathway's future-time as-of doesn't re-emit reliably. Upgrade-
+        # only + frozen once MEASURED, so restarts/replays never lose a reaction.
+        import time as _t
+        now_us = int(_t.time() * 1_000_000)
         conn = self.get_connection()
         try:
             with conn.cursor() as cur:
@@ -108,20 +113,30 @@ class DatabaseClient:
                 INSERT INTO news_impact_history AS h (news_id, ticker, title, source, sentiment_score,
                     published_at, measured_at, market_session, price_before, price_after,
                     reaction_pct, status, processing_timestamp)
-                SELECT news_id, ticker, title, source, sentiment_score, published_at, measured_at,
-                    market_session, price_before, price_after, reaction_pct, status, processing_timestamp
-                FROM news_impact
-                WHERE price_before > 0
+                SELECT ni.news_id, ni.ticker, ni.title, ni.source, ni.sentiment_score,
+                    ni.published_at, ni.measured_at, ni.market_session, ni.price_before,
+                    CASE WHEN %(now)s >= ni.measured_at THEN COALESCE(NULLIF(cr.stock_price,0), ni.price_before)
+                         ELSE ni.price_before END,
+                    CASE WHEN %(now)s >= ni.measured_at AND ni.price_before > 0
+                         THEN round((( COALESCE(NULLIF(cr.stock_price,0), ni.price_before) - ni.price_before)
+                                     / ni.price_before * 100)::numeric, 4)
+                         ELSE 0 END,
+                    CASE WHEN %(now)s >= ni.measured_at THEN 'MEASURED' ELSE 'PENDING' END,
+                    ni.processing_timestamp
+                FROM news_impact ni
+                LEFT JOIN company_risk cr ON cr.ticker = ni.ticker
+                WHERE ni.price_before > 0
                 ON CONFLICT (news_id) DO UPDATE SET
                     ticker=EXCLUDED.ticker, title=EXCLUDED.title, source=EXCLUDED.source,
                     sentiment_score=EXCLUDED.sentiment_score, published_at=EXCLUDED.published_at,
                     measured_at=EXCLUDED.measured_at, market_session=EXCLUDED.market_session,
                     price_before=CASE WHEN EXCLUDED.price_before>0 THEN EXCLUDED.price_before ELSE h.price_before END,
-                    price_after=CASE WHEN EXCLUDED.status='MEASURED' AND EXCLUDED.price_after>0 THEN EXCLUDED.price_after ELSE h.price_after END,
-                    reaction_pct=CASE WHEN EXCLUDED.status='MEASURED' AND EXCLUDED.price_before>0 THEN EXCLUDED.reaction_pct ELSE h.reaction_pct END,
-                    status=CASE WHEN EXCLUDED.status='MEASURED' OR h.status='MEASURED' THEN 'MEASURED' ELSE EXCLUDED.status END,
+                    -- freeze the reaction once measured
+                    price_after=CASE WHEN h.status='MEASURED' THEN h.price_after ELSE EXCLUDED.price_after END,
+                    reaction_pct=CASE WHEN h.status='MEASURED' THEN h.reaction_pct ELSE EXCLUDED.reaction_pct END,
+                    status=CASE WHEN h.status='MEASURED' THEN 'MEASURED' ELSE EXCLUDED.status END,
                     processing_timestamp=EXCLUDED.processing_timestamp;
-                """)
+                """, {"now": now_us})
                 conn.commit()
         except Exception as e:
             logger.error(f"sync_news_impact_history error: {e}")
