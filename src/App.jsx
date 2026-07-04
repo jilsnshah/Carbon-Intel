@@ -3,7 +3,7 @@ import {
   getAnalytics, getEnrichedNews, getCompanyRisk, getMacroTrends, getHighImpact, getProjects,
   getNewsImpact, getCarbonIndex, sendChat, connectSocket, onUpdate, CHANNEL,
   getCompanyDetails, getCompanyInsights, getCompanyFutureImpact,
-  getProjectDetails, getProjectReport, companyCustomQuery, projectCustomQuery,
+  getProjectDetails, getProjectReport, companyCustomQuery, projectCustomQuery, reportStreamURL,
 } from './services/api.js'
 
 // ── helpers ────────────────────────────────────────────────────────────────
@@ -92,32 +92,46 @@ function DetailModal({ sel, onClose }) {
 
   React.useEffect(() => { setTab('overview'); setCache({}); setQa([]); setQ('') }, [sel?.id, sel?.type])
 
-  // lazy-load a tab's report the first time it's opened
+  // lazy-load a tab the first time it's opened
   React.useEffect(() => {
     if (!sel || tab === 'ask' || cache[tab]) return
-    let alive = true
-    setCache((c) => ({ ...c, [tab]: { loading: true } }))
-    const run = async () => {
-      try {
-        let r
-        if (isCompany) {
-          if (tab === 'overview') r = await getCompanyDetails(sel.id)
-          else if (tab === 'insights') r = await getCompanyInsights(sel.id)
-          else if (tab === 'future') r = await getCompanyFutureImpact(sel.id)
-        } else {
-          if (tab === 'overview') r = await getProjectDetails(sel.id)
-          else if (tab === 'report') r = await getProjectReport(sel.id)
-        }
-        if (!alive) return
-        const d = r?.data || {}
-        const html = d.insights || d.analysis || d.report || null
-        setCache((c) => ({ ...c, [tab]: { loading: false, html, data: d, err: r?.success === false ? (r.error || 'failed') : null } }))
-      } catch (e) {
-        if (alive) setCache((c) => ({ ...c, [tab]: { loading: false, err: 'request failed' } }))
+    // OVERVIEW: plain fetch of details
+    if (tab === 'overview') {
+      let alive = true
+      setCache((c) => ({ ...c, overview: { loading: true } }))
+      const run = async () => {
+        try {
+          const r = isCompany ? await getCompanyDetails(sel.id) : await getProjectDetails(sel.id)
+          if (!alive) return
+          setCache((c) => ({ ...c, overview: { loading: false, data: r?.data || {}, err: r?.success === false ? (r.error || 'failed') : null } }))
+        } catch { if (alive) setCache((c) => ({ ...c, overview: { loading: false, err: 'request failed' } })) }
+      }
+      run()
+      return () => { alive = false }
+    }
+    // REPORT tabs: stream the agent trace live via SSE
+    setCache((c) => ({ ...c, [tab]: { loading: true, trace: [] } }))
+    const url = reportStreamURL(sel.type, sel.id, tab)
+    const es = new EventSource(url)
+    es.onmessage = (e) => {
+      let ev
+      try { ev = JSON.parse(e.data) } catch { return }
+      if (ev.type === 'final_html') {
+        setCache((c) => ({ ...c, [tab]: { ...(c[tab] || {}), loading: false, html: ev.html } }))
+        es.close()
+      } else {
+        setCache((c) => ({ ...c, [tab]: { ...(c[tab] || {}), trace: [...((c[tab] || {}).trace || []), ev] } }))
       }
     }
-    run()
-    return () => { alive = false }
+    es.onerror = () => {
+      es.close()
+      setCache((c) => {
+        const cur = c[tab] || {}
+        if (cur.html) return c
+        return { ...c, [tab]: { ...cur, loading: false, err: cur.trace?.length ? null : 'stream error' } }
+      })
+    }
+    return () => es.close()
   }, [tab, sel])
 
   async function ask() {
@@ -166,13 +180,22 @@ function DetailModal({ sel, onClose }) {
             </div>
           )}
           {(tab === 'insights' || tab === 'future' || tab === 'report') && (
-            cur.loading
-              ? <div className="empty">🤖 agents researching &amp; writing report… {elapsed}s<br /><span style={{ fontSize: 10.5 }}>first time ~10–20s (web + LLM); cached after</span></div>
-              : cur.err
-                ? <div className="empty">Error: {cur.err}</div>
-                : cur.html
-                  ? <div className="report" dangerouslySetInnerHTML={{ __html: cur.html }} />
-                  : <div className="empty">No report generated.</div>
+            <>
+              {cur.trace?.length > 0 && (
+                <div className="trace">
+                  {cur.trace.map((t, i) => (
+                    <div key={i} className={`trline ${t.type}`}>
+                      {t.type === 'tool'
+                        ? <><span className="trtag">🔎 {t.tool}</span> {t.query}</>
+                        : <><span className="trtag ok">📄 {t.tool} found</span> {t.summary}</>}
+                    </div>
+                  ))}
+                </div>
+              )}
+              {cur.loading && <div className="empty">🤖 agents working… {elapsed}s <span style={{ fontSize: 10.5 }}>(live steps above)</span></div>}
+              {!cur.loading && cur.err && <div className="empty">Error: {cur.err}</div>}
+              {!cur.loading && cur.html && <div className="report" dangerouslySetInnerHTML={{ __html: cur.html }} />}
+            </>
           )}
           {tab === 'ask' && (
             <div className="askwrap">

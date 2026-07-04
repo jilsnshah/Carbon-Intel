@@ -106,6 +106,34 @@ class CompanyService:
     # ============================================================================
     # API ENDPOINT: /api/company/<ticker>/insights
     # ============================================================================
+    def _insights_agent(self, name, ticker, industry, esg_rating, gii_score, market_cap):
+        """Build the Tavily insights agent. Returns (agent, user_content)."""
+        llm = get_llm()
+        search = TavilySearch(max_results=10)
+        system_prompt = f"""You are a sustainability analyst. Given company information, research and provide insights.
+
+Company to analyze: {name} ({ticker})
+Industry: {industry}
+Current ESG Rating: {esg_rating}
+Green Innovation Score: {gii_score}/100
+Market Cap: {market_cap}
+
+Search online for basic information about what the company does.
+Look for anything related to the company's sustainability efforts, carbon reduction initiatives, net-zero goals, or involvement in carbon credits.
+Provide a short, clear summary based on publicly available information.
+
+Output Format:
+
+OVERVIEW:
+1–2 sentence summary of what the company does.
+
+SUSTAINABILITY POSITION:
+1–2 sentences on how the company aligns with sustainability, green initiatives, or carbon credit efforts.
+
+Keep the response concise."""
+        agent = create_react_agent(llm, tools=[search], prompt=system_prompt)
+        return agent, f"Research and analyze {name} ({ticker})"
+
     def get_company_insights(self, ticker: str) -> Dict[str, Any]:
         """
         Get general AI-powered insights using Tavily search agent
@@ -136,50 +164,9 @@ class CompanyService:
             esg_rating = company.get('esg_rating', 'N/A')
             gii_score = company.get('gii_score', 0)
             
-            # Use LangChain + Tavily agent to generate insights with web search
-            llm = get_llm()
-            
-            logger.info(f"🔍 Creating Tavily search agent for {name}...")
-            
-            # Create Tavily search tool
-            search = TavilySearch(
-                max_results=10           # Get more sources for analysis
-            )
-            
-            # Create agent with simple system prompt
-            system_prompt = f"""You are a sustainability analyst. Given company information, research and provide insights.
-
-Company to analyze: {name} ({ticker})
-Industry: {industry}
-Current ESG Rating: {esg_rating}
-Green Innovation Score: {gii_score}/100
-Market Cap: {market_cap}
-
-Search online for basic information about what the company does.
-Look for anything related to the company's sustainability efforts, carbon reduction initiatives, net-zero goals, or involvement in carbon credits.
-Provide a short, clear summary based on publicly available information.
-
-Output Format:
-
-OVERVIEW:
-1–2 sentence summary of what the company does.
-
-SUSTAINABILITY POSITION:
-1–2 sentences on how the company aligns with sustainability, green initiatives, or carbon credit efforts.
-
-Keep the response concise."""
-
-            agent = create_react_agent(
-                llm,
-                tools=[search],
-                prompt=system_prompt
-            )
-
-            # Run agent analysis
+            agent, user_content = self._insights_agent(name, ticker, industry, esg_rating, gii_score, market_cap)
             logger.info(f"🤖 Running agent for {name}...")
-            result = agent.invoke({
-                "messages": [{"role": "user", "content": f"Research and analyze {name} ({ticker})"}]
-            })
+            result = agent.invoke({"messages": [{"role": "user", "content": user_content}]})
                                 
             # Extract the final response - handle multimodal content
             last_message = result["messages"][-1]
@@ -220,6 +207,107 @@ Keep the response concise."""
             }
                    
     
+    def _future_agent(self, company):
+        """Build the multi-tool future-impact agent. Returns (agent, user_content)."""
+        name = company.get('name', '')
+        industry = company.get('industry', '')
+        ticker_symbol = company.get('ticker', '')
+        llm = get_llm()
+        from services.news_rag_service import search_news
+        from services.projects_rag_service import search_projects
+        get_details = self.get_company_details
+
+        @tool
+        def search_news_rag(query: str, k: int = 5) -> str:
+            """Search carbon/ESG news articles using RAG. Returns relevant news chunks about sustainability, carbon markets, ESG trends."""
+            try:
+                results = search_news(query, k=k)
+                if not results:
+                    return "No news articles found."
+                out = []
+                for i, chunk in enumerate(results, 1):
+                    out.append(f"\n--- News {i} ---\nTitle: {chunk['title']}\nSource: {chunk['source']}\nLink: {chunk['link']}\nContent: {chunk['content'][:300]}...")
+                return "\n".join(out)
+            except Exception as e:
+                return f"Error searching news: {str(e)}"
+
+        @tool
+        def search_projects_rag(query: str, k: int = 5) -> str:
+            """Search carbon credit projects using RAG. Returns relevant projects about renewable energy, REDD+, carbon offsets, etc."""
+            try:
+                results = search_projects(query, k=k)
+                if not results:
+                    return "No projects found."
+                out = []
+                for i, chunk in enumerate(results, 1):
+                    out.append(f"\n--- Project {i} ---\nName: {chunk['name']}\nRegistry: {chunk['registry']}\nCountry: {chunk['country']}\nType: {chunk['type']}\nContent: {chunk['content'][:300]}...")
+                return "\n".join(out)
+            except Exception as e:
+                return f"Error searching projects: {str(e)}"
+
+        @tool
+        def get_company_info(ticker_input: str) -> str:
+            """Get detailed information about a company including stock price, ESG rating, GII score, industry, description."""
+            try:
+                comp_data = get_details(ticker_input)
+                if not comp_data.get('success'):
+                    return f"Company {ticker_input} not found."
+                comp = comp_data['data']
+                return (f"Company: {comp.get('name','')}\nTicker: {comp.get('ticker','')}\nIndustry: {comp.get('industry','')}\n"
+                        f"Stock Price: ${comp.get('stock_price',0)}\nESG Rating: {comp.get('esg_rating','N/A')}\n"
+                        f"Green Innovation Index: {comp.get('gii_score',0)}/100\nDescription: {comp.get('description','')}")
+            except Exception as e:
+                return f"Error getting company info: {str(e)}"
+
+        search = TavilySearch(max_results=10)
+        agent = create_react_agent(
+            llm,
+            tools=[search, search_news_rag, search_projects_rag, get_company_info],
+            prompt="""You are a Sustainability and Market Impact Analyst AI Agent. You have four tools: (1) news RAG, (2) carbon-projects RAG, (3) internet search, (4) company info.
+
+For any company, use every tool multiple times. Always start with broad queries, not just the company name. Add sector and product keywords (e.g. for Tesla also search "EV", "battery", "solar"). Apply the same logic to any company based on its industry.
+
+Use the news RAG and carbon RAG with several wide queries covering sustainability, ESG, carbon credits, climate targets, regulatory exposure, controversies, and sector trends. Use internet search and company info to gather official filings and verified data.
+
+After collecting information, create a short report: 1–2 sentence overview; how the company aligns with sustainability (verified actions only); relevant government policies; important recent news and impact; how these may influence future stock price (mark speculative). If data is missing, state that. Keep it concise.""",
+        )
+        user_content = (f"Analyze the sustainability and future impact of {name} ({ticker_symbol}) in the {industry} industry. "
+                        "Provide comprehensive analysis covering environmental impact, regulatory compliance, carbon footprint, green initiatives, and future growth projections.")
+        return agent, user_content
+
+    def stream_report(self, kind, ticker):
+        """Generator of trace events for streaming a company report (insights|future).
+        Yields agent trace events, then a final {'type':'final_html','html':...}."""
+        import markdown as _md
+        from services.agent_stream import stream_agent_events
+        ck = f"{kind}:{ticker.upper()}"
+        if ck in _REPORT_CACHE:
+            key = 'insights' if kind == 'insights' else 'analysis'
+            yield {'type': 'final_html', 'html': _REPORT_CACHE[ck]['data'][key]}
+            return
+        cd = self.get_company_details(ticker)
+        if not cd.get('success'):
+            yield {'type': 'final_html', 'html': f'Company {ticker} not found.'}
+            return
+        company = cd['data']
+        name = company.get('name', '')
+        if kind == 'insights':
+            agent, user_content = self._insights_agent(
+                name, ticker, company.get('industry', ''), company.get('esg_rating', 'N/A'),
+                company.get('gii_score', 0), company.get('market_cap', 'N/A'))
+        else:
+            agent, user_content = self._future_agent(company)
+        final_text = ''
+        for ev in stream_agent_events(agent, user_content):
+            if ev['type'] == 'final':
+                final_text = ev['text']
+            else:
+                yield ev
+        html = _md.markdown(final_text, extensions=['nl2br', 'sane_lists'])
+        key = 'insights' if kind == 'insights' else 'analysis'
+        _REPORT_CACHE[ck] = {'success': True, 'data': {'ticker': ticker, 'company_name': name, key: html}}
+        yield {'type': 'final_html', 'html': html}
+
     # ============================================================================
     # API ENDPOINT: /api/company/<ticker>/future-impact
     # ============================================================================

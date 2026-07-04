@@ -45,6 +45,10 @@ async function postJSON(path, body) {
   })
   return res.json().catch(() => ({}))
 }
+export const reportStreamURL = (type, id, kind) =>
+  type === 'company'
+    ? `${API_BASE}/api/company/${encodeURIComponent(id)}/report-stream?kind=${kind === 'future' ? 'future' : 'insights'}`
+    : `${API_BASE}/api/project/${encodeURIComponent(id)}/report-stream`
 export const companyCustomQuery = (t, query) => postJSON(`/api/company/${encodeURIComponent(t)}/custom-query`, { query })
 export const projectCustomQuery = (id, query) => postJSON(`/api/project/${encodeURIComponent(id)}/custom-query`, { query })
 

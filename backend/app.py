@@ -18,7 +18,7 @@ os.environ['EVENTLET_HUB'] = 'poll'
 import eventlet
 eventlet.monkey_patch()
 
-from flask import Flask, request, jsonify
+from flask import Flask, request, jsonify, Response, stream_with_context
 from flask_cors import CORS
 from flask_socketio import SocketIO, emit
 from datetime import datetime
@@ -360,6 +360,25 @@ def get_project_report(project_id):
     """Section 2: Generate project report - calls ProjectReportService"""
     result = project_report_service.generate_project_report(project_id)
     return jsonify(result)
+
+def _sse(gen):
+    import json as _json
+    def wrap():
+        for ev in gen:
+            yield f"data: {_json.dumps(ev)}\n\n"
+    return Response(stream_with_context(wrap()), mimetype='text/event-stream',
+                    headers={'Cache-Control': 'no-cache', 'X-Accel-Buffering': 'no', 'Connection': 'keep-alive'})
+
+@app.route('/api/project/<project_id>/report-stream', methods=['GET'])
+def project_report_stream(project_id):
+    """Live agent trace while generating the project report (SSE)."""
+    return _sse(project_report_service.stream_report(project_id))
+
+@app.route('/api/company/<ticker>/report-stream', methods=['GET'])
+def company_report_stream(ticker):
+    """Live agent trace while generating company insights/future-impact (SSE)."""
+    kind = request.args.get('kind', 'insights')  # 'insights' | 'future'
+    return _sse(company_service.stream_report(kind, ticker))
 
 @app.route('/api/project/<project_id>/custom-query', methods=['POST'])
 def project_custom_query(project_id):

@@ -180,6 +180,11 @@ tbody tr.clik:hover { background: #16130a; box-shadow: inset 2px 0 0 var(--amber
 .report ul, .report ol { padding-left: 20px; margin: 6px 0; }
 .report a { color: var(--amber); }
 .report strong { color: var(--white); }
+.trace { display: flex; flex-direction: column; gap: 4px; margin-bottom: 10px; border-left: 2px solid var(--amber-dim); padding-left: 8px; }
+.trline { font-size: 11px; line-height: 1.4; color: var(--muted); animation: rowIn 1s ease-out; }
+.trline.result { color: var(--text); }
+.trtag { color: var(--cyan); font-weight: 700; margin-right: 4px; }
+.trtag.ok { color: var(--up); }
 .askwrap { display: flex; flex-direction: column; height: 100%; }
 .askhist { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; margin-bottom: 8px; }
 

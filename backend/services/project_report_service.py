@@ -145,7 +145,29 @@ class ProjectReportService:
         except Exception as e:
             logger.error(f"Error generating report for {project_id}: {e}")
             return {'success': False, 'error': str(e)}
-    
+
+    def stream_report(self, project_id: str):
+        """Trace-event generator for a project report (single-LLM, so a couple of
+        synthetic steps + final). Yields ...{'type':'final_html','html':...}."""
+        ck = f"report:{project_id}"
+        if ck in _REPORT_CACHE:
+            yield {'type': 'final_html', 'html': _REPORT_CACHE[ck]['data']['report']}
+            return
+        pr = self.get_project_details(project_id)
+        if not pr.get('success'):
+            yield {'type': 'final_html', 'html': f'Project {project_id} not found.'}
+            return
+        p = pr['data']
+        yield {'type': 'tool', 'tool': 'Registry + market data', 'query': project_id}
+        spot = p.get('best_price') or 0
+        yield {'type': 'result', 'tool': 'Registry + market data',
+               'summary': f"{p.get('name','')} — {p.get('category','')}, {p.get('country','')}; "
+                          f"{'$'+format(spot,'.2f')+'/tCO2e ('+str(p.get('listing_count',0))+' listings)' if spot>0 else 'registry only'}"}
+        yield {'type': 'tool', 'tool': 'LLM analyst', 'query': 'writing comprehensive report'}
+        res = self.generate_project_report(project_id)
+        html = (res.get('data') or {}).get('report') or res.get('error') or 'No report.'
+        yield {'type': 'final_html', 'html': html}
+
     def custom_query(self, project_id: str, query: str) -> Dict[str, Any]:
         """
         Section 3: Answer custom questions about the project using agent with conversation memory
