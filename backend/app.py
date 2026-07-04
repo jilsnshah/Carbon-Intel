@@ -361,24 +361,35 @@ def get_project_report(project_id):
     result = project_report_service.generate_project_report(project_id)
     return jsonify(result)
 
-def _sse(gen):
-    import json as _json
-    def wrap():
-        for ev in gen:
-            yield f"data: {_json.dumps(ev)}\n\n"
-    return Response(stream_with_context(wrap()), mimetype='text/event-stream',
-                    headers={'Cache-Control': 'no-cache', 'X-Accel-Buffering': 'no', 'Connection': 'keep-alive'})
+def _run_report_live(gen, stream_id):
+    # Push each agent step over Socket.IO as it happens. socketio.sleep(0) yields
+    # the eventlet hub after every emit so the frame flushes to the browser
+    # immediately (instead of buffering until the whole report is done). Returns
+    # the final HTML.
+    final_html = ''
+    for ev in gen:
+        if ev.get('type') == 'final_html':
+            final_html = ev['html']
+        else:
+            socketio.emit('report_step', {'stream_id': stream_id, **ev})
+            socketio.sleep(0)
+    return final_html
 
-@app.route('/api/project/<project_id>/report-stream', methods=['GET'])
-def project_report_stream(project_id):
-    """Live agent trace while generating the project report (SSE)."""
-    return _sse(project_report_service.stream_report(project_id))
+@app.route('/api/project/<project_id>/report-live', methods=['POST'])
+def project_report_live(project_id):
+    """Generate project report, streaming agent steps over Socket.IO."""
+    sid = (request.json or {}).get('stream_id', '')
+    html = _run_report_live(project_report_service.stream_report(project_id), sid)
+    return jsonify({'success': True, 'html': html})
 
-@app.route('/api/company/<ticker>/report-stream', methods=['GET'])
-def company_report_stream(ticker):
-    """Live agent trace while generating company insights/future-impact (SSE)."""
-    kind = request.args.get('kind', 'insights')  # 'insights' | 'future'
-    return _sse(company_service.stream_report(kind, ticker))
+@app.route('/api/company/<ticker>/report-live', methods=['POST'])
+def company_report_live(ticker):
+    """Generate company insights/future-impact, streaming agent steps over Socket.IO."""
+    data = request.json or {}
+    sid = data.get('stream_id', '')
+    kind = data.get('kind', 'insights')
+    html = _run_report_live(company_service.stream_report(kind, ticker), sid)
+    return jsonify({'success': True, 'html': html})
 
 @app.route('/api/project/<project_id>/custom-query', methods=['POST'])
 def project_custom_query(project_id):

@@ -45,10 +45,20 @@ async function postJSON(path, body) {
   })
   return res.json().catch(() => ({}))
 }
-export const reportStreamURL = (type, id, kind) =>
-  type === 'company'
-    ? `${API_BASE}/api/company/${encodeURIComponent(id)}/report-stream?kind=${kind === 'future' ? 'future' : 'insights'}`
-    : `${API_BASE}/api/project/${encodeURIComponent(id)}/report-stream`
+// Live report: POST kicks off generation; agent steps arrive on the 'report_step'
+// socket event (filtered by stream_id); the POST resolves with the final HTML.
+export function runReportLive(type, id, kind, streamId) {
+  const path = type === 'company'
+    ? `/api/company/${encodeURIComponent(id)}/report-live`
+    : `/api/project/${encodeURIComponent(id)}/report-live`
+  const body = type === 'company' ? { stream_id: streamId, kind: kind === 'future' ? 'future' : 'insights' } : { stream_id: streamId }
+  return postJSON(path, body)
+}
+const reportStepHandlers = new Set()
+export function subscribeReportStep(cb) {
+  reportStepHandlers.add(cb)
+  return () => reportStepHandlers.delete(cb)
+}
 export const companyCustomQuery = (t, query) => postJSON(`/api/company/${encodeURIComponent(t)}/custom-query`, { query })
 export const projectCustomQuery = (id, query) => postJSON(`/api/project/${encodeURIComponent(id)}/custom-query`, { query })
 
@@ -89,6 +99,7 @@ export function connectSocket(onStatus) {
   CHANNELS.forEach((ch) => {
     socket.on(ch, (payload) => handlers[ch]?.(payload?.rows || [], payload?.count))
   })
+  socket.on('report_step', (p) => reportStepHandlers.forEach((h) => h(p)))
   return socket
 }
 

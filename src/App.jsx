@@ -3,7 +3,7 @@ import {
   getAnalytics, getEnrichedNews, getCompanyRisk, getMacroTrends, getHighImpact, getProjects,
   getNewsImpact, getCarbonIndex, sendChat, connectSocket, onUpdate, CHANNEL,
   getCompanyDetails, getCompanyInsights, getCompanyFutureImpact,
-  getProjectDetails, getProjectReport, companyCustomQuery, projectCustomQuery, reportStreamURL,
+  getProjectDetails, getProjectReport, companyCustomQuery, projectCustomQuery, runReportLive, subscribeReportStep,
 } from './services/api.js'
 
 // ── helpers ────────────────────────────────────────────────────────────────
@@ -109,29 +109,18 @@ function DetailModal({ sel, onClose }) {
       run()
       return () => { alive = false }
     }
-    // REPORT tabs: stream the agent trace live via SSE
+    // REPORT tabs: kick off generation; agent steps arrive live over Socket.IO
     setCache((c) => ({ ...c, [tab]: { loading: true, trace: [] } }))
-    const url = reportStreamURL(sel.type, sel.id, tab)
-    const es = new EventSource(url)
-    es.onmessage = (e) => {
-      let ev
-      try { ev = JSON.parse(e.data) } catch { return }
-      if (ev.type === 'final_html') {
-        setCache((c) => ({ ...c, [tab]: { ...(c[tab] || {}), loading: false, html: ev.html } }))
-        es.close()
-      } else {
-        setCache((c) => ({ ...c, [tab]: { ...(c[tab] || {}), trace: [...((c[tab] || {}).trace || []), ev] } }))
-      }
-    }
-    es.onerror = () => {
-      es.close()
-      setCache((c) => {
-        const cur = c[tab] || {}
-        if (cur.html) return c
-        return { ...c, [tab]: { ...cur, loading: false, err: cur.trace?.length ? null : 'stream error' } }
-      })
-    }
-    return () => es.close()
+    const streamId = `${sel.type}-${sel.id}-${tab}-${Date.now()}`
+    const unsub = subscribeReportStep((p) => {
+      if (p.stream_id !== streamId) return
+      setCache((c) => ({ ...c, [tab]: { ...(c[tab] || {}), trace: [...((c[tab] || {}).trace || []), p] } }))
+    })
+    let alive = true
+    runReportLive(sel.type, sel.id, tab, streamId)
+      .then((r) => { if (alive) setCache((c) => ({ ...c, [tab]: { ...(c[tab] || {}), loading: false, html: r?.html || r?.error || 'No report.' } })) })
+      .catch(() => { if (alive) setCache((c) => ({ ...c, [tab]: { ...(c[tab] || {}), loading: false, err: 'request failed' } })) })
+    return () => { alive = false; unsub() }
   }, [tab, sel])
 
   async function ask() {
