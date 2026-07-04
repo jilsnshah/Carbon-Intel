@@ -140,20 +140,9 @@ class NewsRAGService:
         return hashlib.md5(unique_str.encode()).hexdigest()
     
     def _load_all_articles(self) -> List[Dict]:
-        """Load all articles from JSONL file."""
-        articles = []
-        if not self.news_path.exists():
-            logger.warning(f"⚠️ News file not found: {self.news_path}")
-            return articles
-        
-        with open(self.news_path, 'r', encoding='utf-8') as f:
-            for line in f:
-                try:
-                    articles.append(json.loads(line.strip()))
-                except json.JSONDecodeError:
-                    continue
-        
-        return articles
+        """Load all articles from live Postgres (enriched_news)."""
+        from services.pg_source import load_news
+        return load_news()
     
     def _get_new_articles(self) -> List[Dict]:
         """Get only new articles that haven't been indexed yet."""

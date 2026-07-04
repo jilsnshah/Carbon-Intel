@@ -69,17 +69,18 @@ class ProjectReportService:
                     'name': project.get('project_name', ''),
                     'project_name': project.get('project_name', ''),
                     'country': project.get('country', 'N/A'),
+                    'region': project.get('region', 'N/A'),
+                    'proponent': project.get('proponent', 'N/A'),
                     'category': project.get('category', 'N/A'),
                     'methodology': project.get('methodology', 'N/A'),
                     'vintage': project.get('vintage', 'N/A'),
-                    'available_credits': project.get('available_credits', 0),
-                    'price': project.get('price', 0),
+                    'est_annual_reductions': project.get('est_annual_reductions', 0),
+                    'best_price': project.get('best_price', 0),
+                    'price': project.get('best_price', 0),  # real Carbonmark spot (0 = not traded)
+                    'listing_count': project.get('listing_count', 0),
                     'registry_status': project.get('registry_status', 'N/A'),
-                    'description': project.get('description', 'No description available'),
-                    'image_url': project.get('image_url', ''),
-                    'registry_url': project.get('registry_url', ''),
-                    'total_supply': project.get('total_supply', 0),
-                    'retired': project.get('retired', 0),
+                    'registry_url': project.get('buy_link', ''),
+                    'total_supply': project.get('supply', 0),
                 }
             }
             

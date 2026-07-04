@@ -138,20 +138,9 @@ class ProjectsRAGService:
         return hashlib.md5(unique_str.encode()).hexdigest()
     
     def _load_all_projects(self) -> List[Dict]:
-        """Load all projects from JSONL file."""
-        projects = []
-        if not self.projects_path.exists():
-            logger.warning(f"⚠️ Projects file not found: {self.projects_path}")
-            return projects
-        
-        with open(self.projects_path, 'r', encoding='utf-8') as f:
-            for line in f:
-                try:
-                    projects.append(json.loads(line.strip()))
-                except json.JSONDecodeError:
-                    continue
-        
-        return projects
+        """Load all projects from live Postgres (projects: Verra ⨝ Carbonmark)."""
+        from services.pg_source import load_projects
+        return load_projects()
     
     def _get_new_projects(self) -> List[Dict]:
         """Get only new projects that haven't been indexed yet."""

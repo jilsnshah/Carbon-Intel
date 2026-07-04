@@ -32,6 +32,17 @@ export const getNewsImpact = (limit = 50) =>
 export const getCarbonIndex = (limit = 50) =>
   getJSON(`/api/carbon/index?limit=${limit}`).then((d) => d.index || [])
 
+// ---- AI agent chat ----------------------------------------------------------
+export async function sendChat(message, sessionId = 'terminal') {
+  const res = await fetch(`${API_BASE}/api/chat`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ message, session_id: sessionId }),
+  })
+  const d = await res.json().catch(() => ({}))
+  return d.response || d.error || 'No response.'
+}
+
 // ---- Socket.IO (live updates) ----------------------------------------------
 let socket = null
 const handlers = {}

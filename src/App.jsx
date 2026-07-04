@@ -1,7 +1,7 @@
 import React from 'react'
 import {
   getAnalytics, getEnrichedNews, getCompanyRisk, getMacroTrends, getHighImpact, getProjects,
-  getNewsImpact, getCarbonIndex, connectSocket, onUpdate, CHANNEL,
+  getNewsImpact, getCarbonIndex, sendChat, connectSocket, onUpdate, CHANNEL,
 } from './services/api.js'
 
 // ── helpers ────────────────────────────────────────────────────────────────
@@ -73,6 +73,60 @@ function FlashNum({ value, digits = 2, signed = false, color = false }) {
     : `${signed && value >= 0 ? '+' : ''}${Number(value).toFixed(digits)}`
   const cls = color ? dir(value) : ''
   return <span className={`${cls} ${fl}`}>{txt}</span>
+}
+
+// ── AI agent chat (EcoInvest assistant) ──────────────────────────────────────
+function Assistant() {
+  const [open, setOpen] = React.useState(false)
+  const [msgs, setMsgs] = React.useState([
+    { role: 'bot', html: 'EcoInvest AI online. Ask about the carbon index, spot prices, companies, or news.' },
+  ])
+  const [input, setInput] = React.useState('')
+  const [busy, setBusy] = React.useState(false)
+  const bodyRef = React.useRef(null)
+
+  React.useEffect(() => {
+    if (bodyRef.current) bodyRef.current.scrollTop = bodyRef.current.scrollHeight
+  }, [msgs, open, busy])
+
+  async function send() {
+    const q = input.trim()
+    if (!q || busy) return
+    setInput('')
+    setMsgs((m) => [...m, { role: 'user', html: q }])
+    setBusy(true)
+    try {
+      const html = await sendChat(q)
+      setMsgs((m) => [...m, { role: 'bot', html }])
+    } catch {
+      setMsgs((m) => [...m, { role: 'bot', html: 'Error reaching AI service.' }])
+    }
+    setBusy(false)
+  }
+
+  if (!open) return <button className="ai-fab" onClick={() => setOpen(true)}>◆ ASK AI</button>
+  return (
+    <div className="ai-chat">
+      <div className="ai-hdr">EcoInvest AI <span className="ai-x" onClick={() => setOpen(false)}>✕</span></div>
+      <div className="ai-body" ref={bodyRef}>
+        {msgs.map((m, i) => (
+          <div key={i} className={`ai-msg ${m.role}`}>
+            <div className="ai-bubble" dangerouslySetInnerHTML={{ __html: m.html }} />
+          </div>
+        ))}
+        {busy && <div className="ai-msg bot"><div className="ai-bubble ai-typing">thinking…</div></div>}
+      </div>
+      <div className="ai-input">
+        <input
+          value={input}
+          onChange={(e) => setInput(e.target.value)}
+          onKeyDown={(e) => e.key === 'Enter' && send()}
+          placeholder="Ask about carbon credits, prices, news…"
+        />
+        <button onClick={send} disabled={busy}>SEND</button>
+      </div>
+    </div>
+  )
 }
 
 function Panel({ title, count, children, cls = '' }) {
@@ -423,6 +477,7 @@ export default function App() {
         <span className="spacer" />
         <span className={`live ${live ? '' : 'off'}`}>{live ? '● LIVE — streaming' : '● OFFLINE'}</span>
       </div>
+      <Assistant />
     </div>
   )
 }

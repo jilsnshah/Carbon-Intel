@@ -339,8 +339,9 @@ def search_carbon_projects(query: str, k: int = 5) -> str:
             output.append(f"Country: {project.get('country', 'N/A')}")
             output.append(f"Category: {project.get('category', 'N/A')}")
             output.append(f"Methodology: {project.get('methodology', 'N/A')}")
-            output.append(f"Price: ${project.get('price', 0)}/credit")
-            output.append(f"Available: {project.get('available_credits', 0)} credits")
+            _sp = project.get('best_price', 0) or 0
+            output.append(f"Spot Price: ${_sp:.2f}/tCO2e ({project.get('listing_count',0)} listings)" if _sp > 0 else "Spot Price: not traded (registry only)")
+            output.append(f"Est. Annual Reductions: {project.get('est_annual_reductions', 0)} tCO2e/yr")
             desc = project.get('description', '')
             if desc:
                 output.append(f"Description: {desc[:200]}...")
@@ -406,15 +407,17 @@ def get_project_details(project_id: str) -> str:
             return f"Project {project_id} not found."
         
         proj = result['data']
+        spot = proj.get('best_price', 0) or 0
+        spot_str = f"${spot:.2f}/tCO2e ({proj.get('listing_count',0)} live Carbonmark listings)" if spot > 0 else "not traded on Carbonmark (registry only)"
         info = f"""
 Project: {proj.get('name', '')}
-Country: {proj.get('country', 'N/A')}
+Country: {proj.get('country', 'N/A')} ({proj.get('region', 'N/A')})
+Proponent: {proj.get('proponent', 'N/A')}
 Category: {proj.get('category', 'N/A')}
 Methodology: {proj.get('methodology', 'N/A')}
-Available Credits: {proj.get('available_credits', 0)}
-Price: ${proj.get('price', 0)}
+Est. Annual Reductions: {proj.get('est_annual_reductions', 0)} tCO2e/yr
+Market Spot Price: {spot_str}
 Status: {proj.get('registry_status', 'N/A')}
-Description: {proj.get('description', 'N/A')}
 """
         return info.strip()
     except Exception as e:
@@ -545,8 +548,67 @@ def get_news_by_sentiment(sentiment: str = "Positive", limit: int = 10) -> str:
         logger.error(f"Error filtering news by sentiment: {e}")
         return f"Error retrieving news: {str(e)}"
 
+@tool
+def get_carbon_credit_index() -> str:
+    """Get the live Carbon Credit Index — the VCM benchmark by category (real Verra
+    registry joined to real Carbonmark marketplace spot prices). Shows floor/avg
+    price per tCO2e, traded project count, listing depth, and market value.
+
+    Returns:
+        Per-category carbon credit index snapshot
+    """
+    if not _pathway_reader:
+        return "Carbon index unavailable."
+    try:
+        rows = _pathway_reader.get_carbon_index(limit=50)
+        if not rows:
+            return "Carbon Credit Index is empty."
+        out = ["Live Carbon Credit Index (VCM benchmark — $/tCO2e):\n"]
+        for r in rows:
+            out.append(
+                f"• {r.get('category')}: floor ${(r.get('floor_price') or 0):.2f}, "
+                f"avg ${(r.get('avg_price') or 0):.2f}, max ${(r.get('max_price') or 0):.2f} | "
+                f"{r.get('project_count')} traded projects, {r.get('total_listings')} listings"
+            )
+        return "\n".join(out)
+    except Exception as e:
+        return f"Error: {str(e)}"
+
+@tool
+def get_carbon_spot_price(project_query: str) -> str:
+    """Get the real Carbonmark spot price for a carbon project by name or VCS ID.
+
+    Args:
+        project_query: Project name or ID (e.g. 'VCS-191', 'Dayingjiang hydro')
+
+    Returns:
+        Real spot price, listing depth, category and country for the project
+    """
+    if not _pathway_reader:
+        return "Project data unavailable."
+    try:
+        q = project_query.lower().strip()
+        projects = _pathway_reader.get_projects(limit=10000)
+        matches = [p for p in projects if q in (p.get('project_id','') or '').lower()
+                   or q in (p.get('project_name','') or '').lower()]
+        if not matches:
+            return f"No project matching '{project_query}'."
+        # prefer a traded match
+        matches.sort(key=lambda p: (p.get('best_price') or 0), reverse=True)
+        out = []
+        for p in matches[:5]:
+            sp = p.get('best_price') or 0
+            spot = f"${sp:.2f}/tCO2e ({p.get('listing_count',0)} listings)" if sp > 0 else "not traded (registry only)"
+            out.append(f"• {p.get('project_id')} — {p.get('project_name')} [{p.get('category')}, {p.get('country')}]: {spot}")
+        return "\n".join(out)
+    except Exception as e:
+        return f"Error: {str(e)}"
+
 # List of all tools
 tools = [
+    # Carbon market (NEW)
+    get_carbon_credit_index,
+    get_carbon_spot_price,
     # Navigation & UI
     change_theme, 
     go_to_detail_page, 
@@ -583,6 +645,11 @@ SYSTEM_PROMPT = """You are EcoInvest AI, a comprehensive assistant guiding users
 You're an expert guide helping users navigate sustainability investments, ESG analysis, carbon markets, and green projects. You have access to powerful tools for deep research and analysis.
 
 🛠️ YOUR COMPREHENSIVE CAPABILITIES:
+
+**Carbon Credit Market (primary):**
+- get_carbon_credit_index - Live VCM benchmark by category (real Verra registry ⨝ Carbonmark spot prices): floor/avg $/tCO2e, traded projects, listing depth
+- get_carbon_spot_price - Real Carbonmark spot price for a specific project by name or VCS ID
+- Use these for any question about carbon credit prices, the index, or what a project trades for
 
 **Company Analysis:**
 - get_detailed_company_info - Get stock price, ESG rating, GII score, industry, description
