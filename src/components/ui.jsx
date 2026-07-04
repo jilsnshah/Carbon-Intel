@@ -1,0 +1,70 @@
+import React from 'react'
+import { Link } from 'react-router-dom'
+import { f, sc, sl, tsParts, captureLatencyMs, latency } from '../lib.jsx'
+
+export function Card({ title, link, linkTo, children, right }) {
+  return (
+    <div className="card">
+      {(title || right) && (
+        <div className="card-head">
+          <h3>{title}</h3>
+          {right || (link && linkTo && <Link className="link" to={linkTo}>{link} →</Link>)}
+        </div>
+      )}
+      <div className="card-body">{children}</div>
+    </div>
+  )
+}
+
+export function KPI({ k, v, s, tone }) {
+  return (
+    <div className="card kpi">
+      <div className="k">{k}</div>
+      <div className={`v ${tone || ''}`}>{v}</div>
+      {s && <div className="s">{s}</div>}
+    </div>
+  )
+}
+
+export function Empty({ children }) { return <div className="empty">{children}</div> }
+
+// Reaction pill from the impact map (news → price reaction)
+export function ReactionPill({ imp }) {
+  if (!imp) return null
+  if (imp.status === 'MEASURED') {
+    const up = (imp.reaction_pct || 0) >= 0
+    return <span className={`react ${up ? 'up' : 'down'}`}>Δ {up ? '+' : ''}{f(imp.reaction_pct, 2)}%</span>
+  }
+  const after = imp.market_session && imp.market_session !== 'REGULAR'
+  return <span className="react pend">Δ pending{after ? '·after-hrs' : ''}</span>
+}
+
+export function NewsList({ items, impactMap, onLoadMore, loadingMore, limit }) {
+  const rows = limit ? items.slice(0, limit) : items
+  if (!rows.length) return <Empty>awaiting live news…</Empty>
+  return (
+    <div>
+      {rows.map((n) => {
+        const t = tsParts(n.inserted_at)
+        const lat = captureLatencyMs(n)
+        const imp = impactMap && n.news_id ? impactMap.get(n.news_id) : null
+        return (
+          <div className="news-item" key={n.news_id || n.title}>
+            <div className="h">{n.link ? <a href={n.link} target="_blank" rel="noreferrer">{n.title}</a> : n.title}</div>
+            <div className="m">
+              <span className="ntime">{t.time}</span>
+              <span className="muted">{n.source}</span>
+              <span className={`tag ${n.classification === 'company' ? 'company' : 'macro'}`}>{n.classification === 'company' ? (n.ticker || 'company') : 'macro'}</span>
+              <span className={`tag ${sc(n.sentiment_score)}`}>{sl(n.sentiment_score)}</span>
+              {imp && <ReactionPill imp={imp} />}
+              {lat != null && <span className="muted" style={{ marginLeft: 'auto' }}>⚡ {latency(lat)}</span>}
+            </div>
+          </div>
+        )
+      })}
+      {onLoadMore && (
+        <div className="loadmore" onClick={onLoadMore}>{loadingMore ? 'loading…' : 'Load older news'}</div>
+      )}
+    </div>
+  )
+}
