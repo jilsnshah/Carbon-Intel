@@ -372,8 +372,10 @@ export default function App() {
 
   const sent = analytics?.news?.by_sentiment || {}
   const totalNews = analytics?.news?.total ?? news.length
-  // VCM headline: cheapest floor across categories + count of actively-traded projects.
+  // VCM headline: cheapest floor across categories, total traded market value,
+  // and count of actively-traded projects.
   const vcmFloor = carbonIndex.reduce((m, c) => (c.floor_price > 0 ? Math.min(m, c.floor_price) : m), Infinity)
+  const vcmMktValue = carbonIndex.reduce((s, c) => s + (Number(c.market_value) || 0), 0)
   const tradedProjects = projects.filter((p) => p.best_price > 0).length
   const tz = (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone } catch { return 'local' } })()
   const ts = `${clock.getFullYear()}-${p2(clock.getMonth() + 1)}-${p2(clock.getDate())} ${p2(clock.getHours())}:${p2(clock.getMinutes())}:${p2(clock.getSeconds())} ${tz}`
@@ -391,28 +393,33 @@ export default function App() {
 
       <div className="wrap">
         <div className="stats">
-          <div className="stat"><div className="k">Companies</div><div className="v">{analytics?.finance?.total_tickers ?? companies.length}</div><div className="s">tracked · ranked by risk</div></div>
-          <div className="stat"><div className="k">Macro Themes</div><div className="v">{macro.length}</div><div className="s">active surfaces</div></div>
-          <div className="stat"><div className="k">News Sentiment</div><div className="v" style={{ fontSize: 16 }}><span className="up">{sent.positive ?? 0}▲</span> <span style={{ color: 'var(--muted)' }}>{sent.neutral ?? 0}■</span> <span className="down">{sent.negative ?? 0}▼</span></div><div className="s">{totalNews} recent articles</div></div>
-          <div className="stat"><div className="k">VCM Floor $/tCO₂e</div><div className="v up">{vcmFloor === Infinity ? '—' : '$' + f(vcmFloor, 2)}</div><div className="s">{tradedProjects} traded · {carbonIndex.length} categories</div></div>
+          <div className="stat"><div className="k">VCM Floor $/tCO₂e</div><div className="v up">{vcmFloor === Infinity ? '—' : '$' + f(vcmFloor, 2)}</div><div className="s">cheapest best-ask</div></div>
+          <div className="stat"><div className="k">Traded Mkt Value</div><div className="v">${humanNum(vcmMktValue)}</div><div className="s">{tradedProjects} traded · {carbonIndex.length} categories</div></div>
+          <div className="stat"><div className="k">Registry Projects</div><div className="v">{projects.length}</div><div className="s">Verra VCS · {companies.length} carbon equities</div></div>
+          <div className="stat"><div className="k">News Sentiment</div><div className="v" style={{ fontSize: 16 }}><span className="up">{sent.positive ?? 0}▲</span> <span style={{ color: 'var(--muted)' }}>{sent.neutral ?? 0}■</span> <span className="down">{sent.negative ?? 0}▼</span></div><div className="s">{totalNews} recent · {macro.length} themes</div></div>
         </div>
 
         <div className="grid">
+          <div className="band">Carbon Market</div>
           <Panel title="◆ Carbon Credit Index — VCM benchmark (Verra ⨝ Carbonmark)" count={carbonIndex.length} cls="span2"><CarbonIndex items={carbonIndex} /></Panel>
           <Panel title="Carbon Projects — live spot & registry" count={projects.length}><ProjectsTable items={projects} /></Panel>
-          <Panel title="Company Risk" count={companies.length}><CompanyTable items={companies} /></Panel>
+
+          <div className="band">Market Intelligence</div>
           <Panel title="Live News" count={news.length}><News items={news} onLoadMore={loadMore} loadingMore={loadingMore} impactMap={impactMap} /></Panel>
-          <Panel title="Macro Trends" count={macro.length}><MacroTable items={macro} /></Panel>
+          <Panel title="Macro Trends — policy & themes" count={macro.length}><MacroTable items={macro} /></Panel>
           <Panel title="High-Impact Events" count={highImpact.length}><HighImpactTable items={highImpact} /></Panel>
+
+          <div className="band">Carbon-Economy Equities</div>
+          <Panel title="Company Risk — carbon-exposed tickers" count={companies.length} cls="span3"><CompanyTable items={companies} /></Panel>
         </div>
       </div>
 
       <div className="fnbar">
-        <span className="f"><b>F1</b> NEWS</span>
-        <span className="f"><b>F2</b> RISK</span>
-        <span className="f"><b>F3</b> MACRO</span>
-        <span className="f"><b>F4</b> EVENTS</span>
-        <span className="f"><b>F5</b> PROJECTS</span>
+        <span className="f"><b>F1</b> INDEX</span>
+        <span className="f"><b>F2</b> PROJECTS</span>
+        <span className="f"><b>F3</b> NEWS</span>
+        <span className="f"><b>F4</b> MACRO</span>
+        <span className="f"><b>F5</b> EQUITIES</span>
         <span className="spacer" />
         <span className={`live ${live ? '' : 'off'}`}>{live ? '● LIVE — streaming' : '● OFFLINE'}</span>
       </div>
