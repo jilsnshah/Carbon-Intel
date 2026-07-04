@@ -917,11 +917,14 @@ def build_pipeline():
         change_percent    = pw.this.change_percent,
     )
 
+    # A MACRO_SURGE must be a genuine outlier, not just an active theme. Every
+    # theme clears confidence≥0.6 (they all have >20 articles / >5 sources) and
+    # most sit above velocity 0.5, so the old filter flagged ~all of them. Require
+    # real volume AND either a strong coverage surge (velocity>0.85 ≈ 2.7x the 24h
+    # baseline rate) or a strongly bearish tone.
     high_impact_macro = macro_risk.filter(
-        pw.this.confidence >= CONF_THRESHOLD
-    ).filter(
-        # Macro surge: high article velocity or strongly negative sentiment
-        (pw.this.velocity > 0.5) | (pw.this.rolling_sentiment < -0.3)
+        (pw.this.article_count >= 10) &
+        ((pw.this.velocity > 0.85) | (pw.this.rolling_sentiment < -0.3))
     ).select(
         event_type        = pw.cast(str, "MACRO_SURGE"),
         ticker            = pw.cast(str, ""),
