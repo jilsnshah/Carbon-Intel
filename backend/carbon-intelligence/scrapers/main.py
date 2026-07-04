@@ -124,35 +124,41 @@ if __name__ == "__main__":
     
     threads = []
     
-    # 1. News Scraper: Runs every 10 seconds (Extremely fast, highly concurrent)
+    # 1. News Scraper: Google-News RSS refreshes on the order of minutes and we
+    #    now de-dup on (source, title), so 10s just hammered the feed for repeats.
+    #    120s keeps headlines fresh without wasted fetches.
     t_news = threading.Thread(
-        target=run_continuous_scraper, 
-        args=("News", run_news_scraper, 10, CARBON_KEYWORDS, COMPANIES, None),
+        target=run_continuous_scraper,
+        args=("News", run_news_scraper, 120, CARBON_KEYWORDS, COMPANIES, None),
         daemon=True
     )
     threads.append(t_news)
-    
-    # 2. Finance Scraper: Unpaused & Optimized
+
+    # 2. Finance Scraper: the fast-moving signal — quotes drive risk + news→price
+    #    reaction. Kept aggressive (15s). Free Yahoo/Finnhub is the real ceiling,
+    #    not this sleep; going lower mainly amplifies the synthetic intraday tick.
     t_finance = threading.Thread(
-        target=run_continuous_scraper, 
-        args=("Finance", run_finance_scraper, 10, None, COMPANIES),
+        target=run_continuous_scraper,
+        args=("Finance", run_finance_scraper, 15, None, COMPANIES),
         daemon=True
     )
     threads.append(t_finance)
-    
-    # 3. Verra Scraper: Resumed
+
+    # 3. Verra Scraper: registry is near-static; new VCS projects land maybe daily
+    #    (API is newest-first, so they're caught in the first page). Hourly is
+    #    plenty and saves compute.
     t_verra = threading.Thread(
-        target=run_continuous_scraper, 
-        args=("Verra", run_verra_scraper, 60, None),
+        target=run_continuous_scraper,
+        args=("Verra", run_verra_scraper, 3600, None),
         daemon=True
     )
     threads.append(t_verra)
 
-    # 4. Carbonmark Scraper: real VCM spot prices, joined to Verra on project_id.
-    #    Marketplace listings move slowly; 90s is plenty and stays polite.
+    # 4. Carbonmark Scraper: VCM spot is illiquid — best-asks barely move day to
+    #    day. Once a day is enough and keeps us polite to the marketplace API.
     t_carbonmark = threading.Thread(
         target=run_continuous_scraper,
-        args=("Carbonmark", run_carbonmark_scraper, 90, None),
+        args=("Carbonmark", run_carbonmark_scraper, 86400, None),
         daemon=True
     )
     threads.append(t_carbonmark)
