@@ -54,7 +54,7 @@ export function NewsList({ items, impactMap, onLoadMore, loadingMore, limit }) {
             <div className="m">
               <span className="ntime">{t.time}</span>
               <span className="muted">{n.source}</span>
-              <span className={`tag ${n.classification === 'company' ? 'company' : 'macro'}`}>{n.classification === 'company' ? (n.ticker || 'company') : 'macro'}</span>
+              <span className={`tag ${n.classification === 'company' ? 'company' : 'macro'}`}>{n.classification === 'company' ? (n.ticker || 'company') : (n.theme || 'macro')}</span>
               <span className={`tag ${sc(n.sentiment_score)}`}>{sl(n.sentiment_score)}</span>
               {imp && <ReactionPill imp={imp} />}
               {lat != null && <span className="muted" style={{ marginLeft: 'auto' }}>⚡ {latency(lat)}</span>}
