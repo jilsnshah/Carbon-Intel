@@ -74,8 +74,10 @@ export function FlashNum({ value, digits = 2, signed = false, color = false, suf
 // kind: 'analysis' (company deep) | 'report' (project). Returns {loading,trace,html,err,run}
 export function useLiveReport(type, id, kind) {
   const [state, setState] = React.useState({ loading: false, trace: [], html: null, err: null, started: false })
+  const busy = React.useRef(false)
   const run = React.useCallback(() => {
-    if (!id) return
+    if (!id || busy.current) return          // never start two concurrent streams
+    busy.current = true
     setState({ loading: true, trace: [], html: null, err: null, started: true })
     const streamId = `${type}-${id}-${kind}-${Date.now()}`
     const unsub = subscribeReportStep((p) => {
@@ -87,7 +89,7 @@ export function useLiveReport(type, id, kind) {
     runReportLive(type, id, apiKind, streamId)
       .then((r) => setState((s) => ({ ...s, loading: false, html: r?.html || r?.error || 'No report.' })))
       .catch(() => setState((s) => ({ ...s, loading: false, err: 'request failed' })))
-      .finally(() => unsub())
+      .finally(() => { unsub(); busy.current = false })
   }, [type, id, kind])
   return { ...state, run }
 }

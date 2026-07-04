@@ -37,7 +37,14 @@ function AskTab({ type, id }) {
 
 function ReportTab({ type, id, kind }) {
   const rep = useLiveReport(type, id, kind)
-  React.useEffect(() => { if (!rep.started) rep.run() }, [])
+  // Fire exactly once, even under StrictMode's double-invoked effect (the ref
+  // persists across the two dev invocations, so we never start two streams).
+  const started = React.useRef(false)
+  React.useEffect(() => {
+    if (started.current) return
+    started.current = true
+    rep.run()
+  }, [])
   return (
     <div>
       {rep.started && !rep.html && <TraceList trace={rep.trace} />}
