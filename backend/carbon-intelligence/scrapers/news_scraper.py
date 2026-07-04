@@ -152,40 +152,44 @@ def generate_news_body(title: str, summary: str) -> str:
 # RSS Feeds
 # ---------------------------------------------------------------------------
 import urllib.parse
-FEEDS = [
-    "https://news.google.com/rss/search?q=carbon+market+when:1d",
-    "https://news.google.com/rss/search?q=carbon+credits+when:1d",
-    "https://news.google.com/rss/search?q=carbon+offset+when:1d",
-    "https://news.google.com/rss/search?q=emissions+trading+when:1d",
-    "https://news.google.com/rss/search?q=ESG+investing+when:1d",
-    "https://news.google.com/rss/search?q=sustainable+finance+when:1d",
-    "https://news.google.com/rss/search?q=green+bonds+when:1d",
-    "https://news.google.com/rss/search?q=climate+finance+when:1d",
-    "https://news.google.com/rss/search?q=renewable+energy+when:1d",
-    "https://news.google.com/rss/search?q=solar+energy+when:1d",
-    "https://news.google.com/rss/search?q=wind+power+when:1d",
-    "https://news.google.com/rss/search?q=clean+energy+when:1d",
-    "https://news.google.com/rss/search?q=climate+change+when:1d",
-    "https://news.google.com/rss/search?q=net+zero+when:1d",
-    "https://news.google.com/rss/search?q=carbon+neutral+when:1d",
-    "https://news.google.com/rss/search?q=decarbonization+when:1d",
-    "https://news.google.com/rss/search?q=electric+vehicles+when:1d",
-    "https://news.google.com/rss/search?q=green+technology+when:1d",
-    "https://news.google.com/rss/search?q=battery+storage+when:1d",
-    "https://news.google.com/rss/search?q=corporate+sustainability+when:1d",
-    "https://news.google.com/rss/search?q=ESG+reporting+when:1d",
-    "https://news.google.com/rss/search?q=green+hydrogen+when:1d",
-    "https://news.google.com/rss/search?q=geothermal+energy+when:1d",
-    "https://news.google.com/rss/search?q=sustainable+aviation+fuel+when:1d",
-    "https://news.google.com/rss/search?q=carbon+capture+storage+when:1d",
-]
 
-# Dynamically add search feeds for every company in our dictionary
-for company_name in COMPANIES.keys():
-    # Only use base company names (e.g. skip duplicates like 'Apple Inc' if 'Apple' is present)
-    # But for simplicity, we just add all keys in the dictionary.
-    encoded_name = urllib.parse.quote_plus(f'"{company_name}" (ESG OR sustainability OR stock)')
-    FEEDS.append(f"https://news.google.com/rss/search?q={encoded_name}+when:1d")
+def _gnews(query: str) -> str:
+    # Google-News RSS search, restricted to the last day, English/US edition.
+    return ("https://news.google.com/rss/search?q="
+            + urllib.parse.quote_plus(f"{query} when:1d")
+            + "&hl=en-US&gl=US&ceid=US:en")
+
+# Curated, carbon-market-first queries. Quoted phrases + boolean OR groups keep
+# these high-signal for a carbon-credit terminal instead of generic green tech.
+# Ordered: VCM/credits -> compliance markets/policy -> climate finance -> energy
+# transition. Trimmed the noisiest single-word terms (EVs, batteries, "green
+# technology") that pulled in off-topic consumer-tech coverage.
+_BASE_QUERIES = [
+    # Voluntary carbon market & credit quality
+    '"carbon market"', '"carbon credits"', '"carbon offset"', '"voluntary carbon market"',
+    '"carbon price" OR "carbon pricing"', '"carbon removal" OR "carbon dioxide removal"',
+    '"carbon capture" OR CCUS', 'Verra OR "Gold Standard" carbon', '"nature-based" carbon credits',
+    # Compliance markets & policy
+    '"emissions trading" OR "cap and trade"', '"EU ETS" OR "European carbon"',
+    '"California cap-and-trade" OR RGGI', '"CBAM" OR "carbon border"',
+    '"net zero" policy', 'decarbonization industry',
+    # Climate / sustainable finance
+    '"climate finance"', '"sustainable finance"', '"green bonds"', '"ESG investing"',
+    # Energy transition (carbon-relevant)
+    '"renewable energy" investment', '"green hydrogen"', '"clean energy" transition',
+    '"sustainable aviation fuel"',
+]
+FEEDS = [_gnews(q) for q in _BASE_QUERIES]
+
+# One feed per UNIQUE ticker (not per name-variant — the dict has several names
+# per ticker, which used to create duplicate company feeds). Uses the shortest
+# name as the clean brand and pins the query to carbon/market relevance.
+_seen_tk = set()
+for _name, _tk in sorted(COMPANIES.items(), key=lambda kv: len(kv[0])):
+    if _tk in _seen_tk or _name.strip().upper() == _tk.strip().upper():
+        continue
+    _seen_tk.add(_tk)
+    FEEDS.append(_gnews(f'"{_name}" (carbon OR emissions OR ESG OR stock OR earnings)'))
 
 
 def fetch_rss_feed(url: str) -> list:
