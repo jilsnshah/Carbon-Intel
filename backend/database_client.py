@@ -68,7 +68,33 @@ class DatabaseClient:
         return self._fetch_all("SELECT * FROM enriched_news ORDER BY inserted_at DESC LIMIT %s", (limit,))
 
     def get_companies(self, limit=100):
-        return self._fetch_all("SELECT * FROM company_risk ORDER BY risk_score DESC NULLS LAST LIMIT %s", (limit,))
+        rows = self._fetch_all("SELECT * FROM company_risk ORDER BY risk_score DESC NULLS LAST LIMIT %s", (limit,))
+        # Real 24h sentiment per ticker computed straight from the news (AVG of the
+        # VADER scores of that company's articles in the last 24h). Deterministic;
+        # fills the mostly-zero 1h rolling_sentiment with a meaningful figure.
+        import time as _t
+        cutoff = int((_t.time() - 24 * 3600) * 1_000_000)
+        agg = self._fetch_all(
+            "SELECT ticker, AVG(sentiment_score) s24, COUNT(*) n24 FROM enriched_news "
+            "WHERE classification='company' AND ticker IS NOT NULL AND inserted_at > %s GROUP BY ticker",
+            (cutoff,),
+        )
+        m = {a['ticker']: a for a in agg}
+        for r in rows:
+            a = m.get(r.get('ticker'))
+            r['sentiment_24h'] = round(float(a['s24']), 4) if a and a['s24'] is not None else 0.0
+            r['news_24h'] = int(a['n24']) if a else 0
+        return rows
+
+    def get_company_news(self, ticker, limit=25):
+        # Last-24h news classified to this company, newest first.
+        import time as _t
+        cutoff = int((_t.time() - 24 * 3600) * 1_000_000)
+        return self._fetch_all(
+            "SELECT * FROM enriched_news WHERE classification='company' AND ticker=%s AND inserted_at > %s "
+            "ORDER BY inserted_at DESC LIMIT %s",
+            (ticker, cutoff, limit),
+        )
 
     def get_macro_trends(self, limit=30):
         # macro_trends has no risk_score — sort by article_count (coverage = importance)

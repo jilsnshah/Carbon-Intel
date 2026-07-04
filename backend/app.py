@@ -206,7 +206,7 @@ def background_data_pusher():
         'company_risk_updated':      (lambda: db_client.get_company_risk(limit=50),         'company_risk_updated'),
         'macro_trends_updated':      (lambda: db_client.get_macro_trends(limit=30),         'macro_trends_updated'),
         'high_impact_events_updated':(lambda: db_client.get_high_impact_events(limit=20),   'high_impact_events_updated'),
-        'projects_updated':          (lambda: db_client.get_projects(limit=1000),           'projects_updated'),
+        'projects_updated':          (lambda: db_client.get_projects(limit=6000),           'projects_updated'),
         'news_impact_updated':       (lambda: db_client.get_news_impact(limit=50),          'news_impact_updated'),
         'carbon_index_updated':      (lambda: db_client.get_carbon_index(limit=50),         'carbon_index_updated'),
     }
@@ -522,6 +522,13 @@ def get_company_details(ticker):
     """Get company details - calls CompanyService"""
     result = company_service.get_company_details(ticker)
     return jsonify(result)
+
+@app.route('/api/company/<ticker>/news', methods=['GET'])
+def get_company_news(ticker):
+    """Last-24h news classified to this company."""
+    limit = request.args.get('limit', 25, type=int)
+    rows = db_client.get_company_news(ticker, limit=limit)
+    return jsonify({'articles': rows, 'count': len(rows)})
 
 @app.route('/api/company/<ticker>/insights', methods=['GET'])
 def get_company_insights(ticker):

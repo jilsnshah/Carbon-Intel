@@ -34,6 +34,7 @@ export const getCarbonIndex = (limit = 50) =>
 
 // ---- Detail-page multi-agent reports ---------------------------------------
 export const getCompanyDetails = (t) => getJSON(`/api/company/${encodeURIComponent(t)}`)
+export const getCompanyNews = (t, limit = 25) => getJSON(`/api/company/${encodeURIComponent(t)}/news?limit=${limit}`).then((d) => d.articles || [])
 export const getCompanyInsights = (t) => getJSON(`/api/company/${encodeURIComponent(t)}/insights`)
 export const getCompanyFutureImpact = (t) => getJSON(`/api/company/${encodeURIComponent(t)}/future-impact`)
 export const getProjectDetails = (id) => getJSON(`/api/project/${encodeURIComponent(id)}`)

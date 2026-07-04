@@ -18,14 +18,14 @@ export default function Projects() {
     .filter((p) => !cat || p.category === cat)
     .filter((p) => !q || (p.project_name || '').toLowerCase().includes(q.toLowerCase()) || (p.project_id || '').toLowerCase().includes(q.toLowerCase()))
     .sort((a, b) => (b.best_price > 0) - (a.best_price > 0) || (b.listing_count || 0) - (a.listing_count || 0))
-    .slice(0, 300)
+  const shown = rows.slice(0, 1000)
 
   return (
     <div className="page">
       <div className="page-head">
         <div>
           <h1>Carbon Projects</h1>
-          <div className="sub">Verra VCS registry with live Carbonmark spot prices — click a project for its AI report</div>
+          <div className="sub">{projects.length.toLocaleString()} Verra VCS projects · {projects.filter((p) => p.best_price > 0).length} traded on Carbonmark — click any for its AI report</div>
         </div>
       </div>
       <div className="filters">
@@ -50,7 +50,7 @@ export default function Projects() {
               <th>Spot $/t</th><th>Listings</th><th className="l">Status</th><th></th>
             </tr></thead>
             <tbody>
-              {rows.map((p) => {
+              {shown.map((p) => {
                 const traded = p.best_price > 0
                 return (
                   <tr key={p.project_id} className="clik" onClick={() => nav(`/project/${p.project_id}`)}>
@@ -70,6 +70,9 @@ export default function Projects() {
           </table>
         </div>
       </Card>
+      <p className="muted" style={{ fontSize: 12.5, marginTop: 10 }}>
+        Showing {shown.length.toLocaleString()} of {rows.length.toLocaleString()} matching projects{rows.length > shown.length ? ' — refine with search or filters to narrow down' : ''}.
+      </p>
     </div>
   )
 }

@@ -669,7 +669,8 @@ You're an expert guide helping users navigate sustainability investments, ESG an
 - get_news_by_sentiment - Filter news by sentiment (Positive/Negative/Neutral)
 
 **Web Search:**
-- search_web - Search the internet for current information, trends, and real-time data only when needed
+- search_web - Search the internet for current information, trends, and real-time data
+- IMPORTANT: if the internal tools don't contain what the user asked (e.g. company ownership, executives, history, headquarters, specific figures), CALL search_web to find it BEFORE saying you don't have the information. Never refuse for lack of data without trying a web search first.
 
 **Platform Navigation:**
 - go_to_detail_page - Navigate to company OR project detail pages (auto-detects type, or specify 'company'/'project')

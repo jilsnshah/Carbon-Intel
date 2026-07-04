@@ -1,8 +1,9 @@
 import React from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { ArrowLeft, Send } from 'lucide-react'
-import { getCompanyDetails } from '../services/api.js'
+import { getCompanyDetails, getCompanyNews } from '../services/api.js'
 import { useLiveReport, useAsk, TraceList, f } from '../lib.jsx'
+import { NewsList } from '../components/ui.jsx'
 
 function KV({ rows }) {
   return (
@@ -58,8 +59,12 @@ function ReportTab({ type, id, kind }) {
 export default function CompanyDetail() {
   const { ticker } = useParams()
   const [ov, setOv] = React.useState(null)
+  const [cnews, setCnews] = React.useState(null)
   const [tab, setTab] = React.useState('overview')
-  React.useEffect(() => { getCompanyDetails(ticker).then((r) => setOv(r?.data || {})).catch(() => setOv({})) }, [ticker])
+  React.useEffect(() => {
+    getCompanyDetails(ticker).then((r) => setOv(r?.data || {})).catch(() => setOv({}))
+    getCompanyNews(ticker, 25).then(setCnews).catch(() => setCnews([]))
+  }, [ticker])
 
   return (
     <div className="page">
@@ -93,6 +98,14 @@ export default function CompanyDetail() {
           ]} />
           {ov.description && <p style={{ marginTop: 16, lineHeight: 1.6, color: 'var(--text)' }}>{ov.description}</p>}
           <button className="btn primary" style={{ marginTop: 16 }} onClick={() => setTab('analysis')}>Generate AI analysis →</button>
+          <div style={{ marginTop: 24 }}>
+            <h3 style={{ margin: '0 0 6px', fontSize: 15 }}>News — last 24h {cnews ? `(${cnews.length})` : ''}</h3>
+            <div className="card">
+              {cnews == null ? <div className="empty">loading…</div>
+                : cnews.length === 0 ? <div className="empty">No company-tagged news for {ticker} in the last 24h.</div>
+                : <NewsList items={cnews} />}
+            </div>
+          </div>
         </div>
       ))}
       {tab === 'analysis' && <ReportTab type="company" id={ticker} kind="analysis" />}

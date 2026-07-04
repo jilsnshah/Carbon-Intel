@@ -39,7 +39,7 @@ export default function Companies() {
             <thead><tr>
               <th className="l">Ticker</th><th className="l">Company</th><Th k="stock_price">Last</Th>
               <Th k="change_percent">Chg%</Th><Th k="risk_score">Risk</Th><Th k="velocity">Velocity</Th>
-              <Th k="article_count">24h News</Th><Th k="rolling_sentiment">Sentiment</Th><th></th>
+              <Th k="article_count">24h News</Th><Th k="sentiment_24h">Sent 24h</Th><th></th>
             </tr></thead>
             <tbody>
               {rows.map((c) => (
@@ -51,7 +51,7 @@ export default function Companies() {
                   <td className={riskCls(c.risk_score)}>{f(c.risk_score, 3)}</td>
                   <td>{f(c.velocity, 2)}</td>
                   <td>{c.article_count ?? '—'}</td>
-                  <td className={dir(c.rolling_sentiment)}>{f(c.rolling_sentiment, 2)}</td>
+                  <td className={dir(c.sentiment_24h ?? c.rolling_sentiment)}>{f(c.sentiment_24h ?? c.rolling_sentiment, 3)}</td>
                   <td><ChevronRight size={15} className="chev" /></td>
                 </tr>
               ))}

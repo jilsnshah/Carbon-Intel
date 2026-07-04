@@ -73,6 +73,7 @@ def create_schema_and_triggers():
             articles_last_24h INT,
             source_count INT,
             rolling_sentiment FLOAT,
+            sentiment_24h FLOAT,
             velocity FLOAT,
             confidence FLOAT,
             risk_score FLOAT,
@@ -81,6 +82,7 @@ def create_schema_and_triggers():
             processing_timestamp BIGINT
         );
         """)
+        cur.execute("ALTER TABLE company_risk ADD COLUMN IF NOT EXISTS sentiment_24h FLOAT;")
 
         # macro_trends
         cur.execute("""

@@ -28,7 +28,7 @@ export function DataProvider({ children }) {
     getCompanyRisk(60).then(setCompanies).catch(() => {})
     getMacroTrends(30).then(setMacro).catch(() => {})
     getHighImpact(20).then(setHighImpact).catch(() => {})
-    getProjects(400).then(setProjects).catch(() => {})
+    getProjects(6000).then(setProjects).catch(() => {})
     getNewsImpact(50).then(setImpact).catch(() => {})
     getCarbonIndex(50).then(setCarbonIndex).catch(() => {})
 

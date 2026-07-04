@@ -622,11 +622,13 @@ def build_pipeline():
         t_end = pw.this._pw_window_end,
         N24 = pw.reducers.count(),
         source_count = pw.reducers.count_distinct(pw.this.source),
+        sentiment_24h = pw.reducers.avg(pw.coalesce(pw.this.sentiment_score, 0.0)),
     )
     latest_24h_company = _current_company_window(w_24h_company).select(
         ticker = pw.left.ticker,
         N24 = pw.left.N24,
         source_count = pw.left.source_count,
+        sentiment_24h = pw.left.sentiment_24h,
     )
 
     # Combine the 1h and 24h stats
@@ -637,6 +639,7 @@ def build_pipeline():
         ticker = pw.left.ticker,
         N24 = pw.left.N24,
         source_count = pw.left.source_count,
+        sentiment_24h = pw.left.sentiment_24h,
         N1 = pw.coalesce(pw.right.N1, 0),
         rolling_sentiment = pw.coalesce(pw.right.rolling_sentiment, 0.0),
         headline_sample = pw.coalesce(pw.right.headline_sample, ""),
@@ -651,6 +654,7 @@ def build_pipeline():
         article_count   = pw.left.N24,  # Used by High Impact layer as 24h count
         source_count    = pw.left.source_count,
         rolling_sentiment = pw.left.rolling_sentiment,
+        sentiment_24h   = pw.left.sentiment_24h,
         change_percent  = pw.coalesce(pw.right.change_percent, 0.0),
         stock_price     = pw.coalesce(pw.right.stock_price, 0.0),
         company_name    = pw.coalesce(pw.right.company_name, ""),
@@ -948,6 +952,7 @@ def build_pipeline():
         articles_last_24h = pw.this.N24,
         source_count = pw.this.source_count,
         rolling_sentiment = pw.this.rolling_sentiment,
+        sentiment_24h = pw.this.sentiment_24h,
         velocity = pw.this.velocity,
         confidence = pw.this.confidence,
         risk_score = pw.this.risk_score,
