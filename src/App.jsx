@@ -1,7 +1,7 @@
 import React from 'react'
 import {
   getAnalytics, getEnrichedNews, getCompanyRisk, getMacroTrends, getHighImpact, getProjects,
-  getNewsImpact, connectSocket, onUpdate, CHANNEL,
+  getNewsImpact, getCarbonIndex, connectSocket, onUpdate, CHANNEL,
 } from './services/api.js'
 
 // ── helpers ────────────────────────────────────────────────────────────────
@@ -75,9 +75,9 @@ function FlashNum({ value, digits = 2, signed = false, color = false }) {
   return <span className={`${cls} ${fl}`}>{txt}</span>
 }
 
-function Panel({ title, count, children }) {
+function Panel({ title, count, children, cls = '' }) {
   return (
-    <section className="panel">
+    <section className={`panel ${cls}`}>
       <div className="hdr">{title}<span className="c">{count != null ? count : ''}</span></div>
       <div className="content">{children}</div>
     </section>
@@ -171,21 +171,68 @@ function HighImpactTable({ items }) {
   )
 }
 
-function ProjectsTable({ items }) {
-  if (!items.length) return <Empty w="projects" />
-  const rows = [...items].sort((a, b) => (b.price || 0) - (a.price || 0)).slice(0, 80)
+// Compact number: 12.3K / 4.5M
+function humanNum(n) {
+  const v = Number(n) || 0
+  if (v >= 1e9) return (v / 1e9).toFixed(1) + 'B'
+  if (v >= 1e6) return (v / 1e6).toFixed(1) + 'M'
+  if (v >= 1e3) return (v / 1e3).toFixed(1) + 'K'
+  return v.toFixed(0)
+}
+
+// FLAGSHIP — live Carbon Credit Index by category (Verra registry ⨝ Carbonmark
+// real marketplace prices). Floor = cheapest best-ask; AVG = mean best-ask.
+function CarbonIndex({ items }) {
+  if (!items.length) return <Empty w="carbon index (awaiting Carbonmark join)" />
+  const rows = [...items].sort((a, b) => (b.market_value || 0) - (a.market_value || 0))
   return (
     <table>
       <thead><tr>
-        <th className="l">PROJECT</th><th className="l">COUNTRY</th><th>PRICE</th>
+        <th className="l">CATEGORY</th><th>FLOOR $/t</th><th>AVG $/t</th>
+        <th>SUPPLY</th><th>MKT VAL</th><th>PROJ</th><th>LIST</th>
       </tr></thead>
-      <tbody>{rows.map((p) => (
-        <tr key={p.project_id || p.id}>
-          <td className="l" style={{ maxWidth: 220, overflow: 'hidden', textOverflow: 'ellipsis' }}>{p.project_name || p.name}</td>
-          <td className="l" style={{ color: 'var(--muted)' }}>{p.country}</td>
-          <td className="up">{f(p.price, 2)}</td>
+      <tbody>{rows.map((c) => (
+        <tr key={c.category}>
+          <td className="l sym" style={{ maxWidth: 170, overflow: 'hidden', textOverflow: 'ellipsis' }}>{c.category}</td>
+          <td className="up">${f(c.floor_price, 2)}</td>
+          <td>${f(c.avg_price, 2)}</td>
+          <td style={{ color: 'var(--muted)' }}>{humanNum(c.total_supply)}</td>
+          <td className="up">${humanNum(c.market_value)}</td>
+          <td style={{ color: 'var(--cyan)' }}>{c.project_count}</td>
+          <td style={{ color: 'var(--muted)' }}>{c.total_listings}</td>
         </tr>
       ))}</tbody>
+    </table>
+  )
+}
+
+// Registry projects, enriched with real Carbonmark spot where traded.
+function ProjectsTable({ items }) {
+  if (!items.length) return <Empty w="projects" />
+  const rows = [...items]
+    .sort((a, b) => (b.best_price > 0) - (a.best_price > 0) || (b.listing_count || 0) - (a.listing_count || 0))
+    .slice(0, 120)
+  return (
+    <table>
+      <thead><tr>
+        <th className="l">PROJECT</th><th className="l">CAT</th><th className="l">COUNTRY</th><th>SPOT $/t</th><th>STATUS</th>
+      </tr></thead>
+      <tbody>{rows.map((p) => {
+        const traded = p.best_price > 0
+        return (
+          <tr key={p.project_id || p.id}>
+            <td className="l" style={{ maxWidth: 210, overflow: 'hidden', textOverflow: 'ellipsis' }}>{p.project_name || p.name}</td>
+            <td className="l" style={{ color: 'var(--violet)', fontSize: 10 }}>{p.category}</td>
+            <td className="l" style={{ color: 'var(--muted)' }}>{p.country}</td>
+            <td className={traded ? 'up' : 'flat'}>{traded ? '$' + f(p.best_price, 2) : '—'}</td>
+            <td style={{ fontSize: 9.5 }}>
+              {traded
+                ? <span className="tag pos">TRADED·{p.listing_count}</span>
+                : <span className="tag neu" style={{ color: 'var(--muted)' }}>REGISTRY</span>}
+            </td>
+          </tr>
+        )
+      })}</tbody>
     </table>
   )
 }
@@ -275,6 +322,7 @@ export default function App() {
   const [highImpact, setHighImpact] = React.useState([])
   const [projects, setProjects] = React.useState([])
   const [impact, setImpact] = React.useState([])
+  const [carbonIndex, setCarbonIndex] = React.useState([])
 
   React.useEffect(() => {
     getAnalytics().then(setAnalytics).catch(() => {})
@@ -284,6 +332,7 @@ export default function App() {
     getHighImpact(20).then(setHighImpact).catch(() => {})
     getProjects(200).then(setProjects).catch(() => {})
     getNewsImpact(50).then(setImpact).catch(() => {})
+    getCarbonIndex(50).then(setCarbonIndex).catch(() => {})
 
     connectSocket(setLive)
     // live update: merge the newest page into whatever is loaded (keeps older
@@ -294,6 +343,7 @@ export default function App() {
     onUpdate(CHANNEL.highImpact, (rows) => setHighImpact(rows))
     onUpdate(CHANNEL.projects, (rows) => setProjects(rows))
     onUpdate(CHANNEL.impact, (rows) => setImpact(rows))
+    onUpdate(CHANNEL.carbonIndex, (rows) => setCarbonIndex(rows))
 
     const t = setInterval(() => setClock(new Date()), 1000)
     return () => clearInterval(t)
@@ -322,6 +372,9 @@ export default function App() {
 
   const sent = analytics?.news?.by_sentiment || {}
   const totalNews = analytics?.news?.total ?? news.length
+  // VCM headline: cheapest floor across categories + count of actively-traded projects.
+  const vcmFloor = carbonIndex.reduce((m, c) => (c.floor_price > 0 ? Math.min(m, c.floor_price) : m), Infinity)
+  const tradedProjects = projects.filter((p) => p.best_price > 0).length
   const tz = (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone } catch { return 'local' } })()
   const ts = `${clock.getFullYear()}-${p2(clock.getMonth() + 1)}-${p2(clock.getDate())} ${p2(clock.getHours())}:${p2(clock.getMinutes())}:${p2(clock.getSeconds())} ${tz}`
 
@@ -341,15 +394,16 @@ export default function App() {
           <div className="stat"><div className="k">Companies</div><div className="v">{analytics?.finance?.total_tickers ?? companies.length}</div><div className="s">tracked · ranked by risk</div></div>
           <div className="stat"><div className="k">Macro Themes</div><div className="v">{macro.length}</div><div className="s">active surfaces</div></div>
           <div className="stat"><div className="k">News Sentiment</div><div className="v" style={{ fontSize: 16 }}><span className="up">{sent.positive ?? 0}▲</span> <span style={{ color: 'var(--muted)' }}>{sent.neutral ?? 0}■</span> <span className="down">{sent.negative ?? 0}▼</span></div><div className="s">{totalNews} recent articles</div></div>
-          <div className="stat"><div className="k">Carbon Projects</div><div className="v">{analytics?.projects?.total ?? projects.length}</div><div className="s">Verra registry</div></div>
+          <div className="stat"><div className="k">VCM Floor $/tCO₂e</div><div className="v up">{vcmFloor === Infinity ? '—' : '$' + f(vcmFloor, 2)}</div><div className="s">{tradedProjects} traded · {carbonIndex.length} categories</div></div>
         </div>
 
         <div className="grid">
+          <Panel title="◆ Carbon Credit Index — VCM benchmark (Verra ⨝ Carbonmark)" count={carbonIndex.length} cls="span2"><CarbonIndex items={carbonIndex} /></Panel>
+          <Panel title="Carbon Projects — live spot & registry" count={projects.length}><ProjectsTable items={projects} /></Panel>
           <Panel title="Company Risk" count={companies.length}><CompanyTable items={companies} /></Panel>
           <Panel title="Live News" count={news.length}><News items={news} onLoadMore={loadMore} loadingMore={loadingMore} impactMap={impactMap} /></Panel>
           <Panel title="Macro Trends" count={macro.length}><MacroTable items={macro} /></Panel>
           <Panel title="High-Impact Events" count={highImpact.length}><HighImpactTable items={highImpact} /></Panel>
-          <Panel title="Carbon Projects" count={projects.length}><ProjectsTable items={projects} /></Panel>
         </div>
       </div>
 

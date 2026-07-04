@@ -356,6 +356,21 @@ KAFKA_SETTINGS = {
 class DebeziumMessageSchema(pw.Schema):
     payload: pw.Json
 
+
+def _latest_per_key(tbl, key, ts):
+    """Collapse an append-only CDC stream to the latest row per `key`.
+
+    Debezium messages arrive as appends, so an updated row appears multiple times
+    (old + new). Keep only the row whose `ts` (event time, µs) is the max for its
+    key — i.e. the current state of that project/quote.
+    """
+    maxes = tbl.groupby(tbl[key]).reduce(
+        **{key: tbl[key], "_maxts": pw.reducers.max(tbl[ts])}
+    )
+    return tbl.join(
+        maxes, tbl[key] == maxes[key], tbl[ts] == maxes._maxts
+    ).select(*pw.left)
+
 # ---------------------------------------------------------------------------
 # Pipeline
 # ---------------------------------------------------------------------------
@@ -398,6 +413,14 @@ def build_pipeline():
         name="kafka_verra",            # stable persistence id
         autocommit_duration_ms=1000,
     )
+    carbonmark_raw = pw.io.kafka.read(
+        rdkafka_settings=KAFKA_SETTINGS,
+        topic="carbon.public.carbonmark",
+        format="json",
+        schema=DebeziumMessageSchema,
+        name="kafka_carbonmark",       # stable persistence id
+        autocommit_duration_ms=1000,
+    )
 
     # ------------------------------------------------------------------
     # 2. EXTRACT FIELDS
@@ -430,14 +453,83 @@ def build_pipeline():
         inserted_at    = pw.coalesce(pw.this.payload["after"]["inserted_at"].as_int(), 0),
     )
 
-    verra = verra_raw.filter(pw.this.payload["after"].is_not_none()).select(
+    # Verra registry metadata (REAL fields only; no price/vintage here).
+    # Debezium messages are APPEND events, so a project that is re-scraped/updated
+    # yields multiple rows for the same project_id. `ver_ts` (row updated_at, µs)
+    # lets us keep only the latest row per project before the join.
+    verra_all = verra_raw.filter(pw.this.payload["after"].is_not_none()).select(
         project_id     = pw.coalesce(pw.this.payload["after"]["project_id"].as_str(), ""),
         project_name   = pw.this.payload["after"]["project_name"].as_str(),
         country        = pw.this.payload["after"]["country"].as_str(),
-        vintage        = pw.this.payload["after"]["vintage"].as_int(),
-        price          = pw.this.payload["after"]["price"].as_float(),
-        available_credits = pw.this.payload["after"]["available_credits"].as_int(),
-        category       = pw.this.payload["after"]["category"].as_str(),
+        region         = pw.this.payload["after"]["region"].as_str(),
+        proponent      = pw.this.payload["after"]["proponent"].as_str(),
+        category       = pw.coalesce(pw.this.payload["after"]["category"].as_str(), "Other"),
+        methodology    = pw.this.payload["after"]["methodology"].as_str(),
+        registry_status = pw.this.payload["after"]["registry_status"].as_str(),
+        est_annual_reductions = pw.coalesce(pw.this.payload["after"]["est_annual_reductions"].as_int(), 0),
+        buy_link       = pw.this.payload["after"]["buy_link"].as_str(),
+        ver_ts         = pw.coalesce(pw.this.payload["after"]["updated_at"].as_int(), 0),
+    )
+    verra = _latest_per_key(verra_all, "project_id", "ver_ts")
+
+    # Carbonmark marketplace spot aggregates (REAL prices), keyed by project_id
+    # in the same "VCS-<id>" space as Verra. Deduped to the latest row per project
+    # so live price changes replace (not duplicate) the previous quote.
+    carbonmark_all = carbonmark_raw.filter(pw.this.payload["after"].is_not_none()).select(
+        project_id     = pw.coalesce(pw.this.payload["after"]["project_id"].as_str(), ""),
+        best_price     = pw.coalesce(pw.this.payload["after"]["best_price"].as_float(), 0.0),
+        avg_price      = pw.coalesce(pw.this.payload["after"]["avg_price"].as_float(), 0.0),
+        cm_supply      = pw.coalesce(pw.this.payload["after"]["supply"].as_float(), 0.0),
+        listing_count  = pw.coalesce(pw.this.payload["after"]["listing_count"].as_int(), 0),
+        cm_vintage     = pw.coalesce(pw.this.payload["after"]["vintage"].as_int(), 0),
+        cm_ts          = pw.coalesce(pw.this.payload["after"]["updated_at"].as_int(), 0),
+    )
+    carbonmark = _latest_per_key(carbonmark_all, "project_id", "cm_ts")
+
+    # ------------------------------------------------------------------
+    # 2b. CARBON CREDIT INDEX — Verra registry ⨝ Carbonmark market prices
+    # ------------------------------------------------------------------
+    # Left join every registry project with its live marketplace spot (where it
+    # trades on Carbonmark; listing_count>0). Registry-only projects keep 0 price.
+    projects_enriched = verra.join_left(
+        carbonmark, pw.left.project_id == pw.right.project_id
+    ).select(
+        project_id      = pw.left.project_id,
+        project_name    = pw.left.project_name,
+        country         = pw.left.country,
+        region          = pw.coalesce(pw.left.region, ""),
+        proponent       = pw.coalesce(pw.left.proponent, ""),
+        category        = pw.left.category,
+        methodology     = pw.coalesce(pw.left.methodology, ""),
+        registry_status = pw.coalesce(pw.left.registry_status, ""),
+        est_annual_reductions = pw.left.est_annual_reductions,
+        buy_link        = pw.coalesce(pw.left.buy_link, ""),
+        best_price      = pw.coalesce(pw.right.best_price, 0.0),
+        avg_price       = pw.coalesce(pw.right.avg_price, 0.0),
+        supply          = pw.coalesce(pw.right.cm_supply, 0.0),
+        listing_count   = pw.coalesce(pw.right.listing_count, 0),
+        vintage         = pw.coalesce(pw.right.cm_vintage, 0),
+    )
+    projects_enriched = projects_enriched.select(
+        *pw.this,
+        processing_timestamp = get_current_timestamp_ms(pw.this.listing_count),
+    )
+
+    # Traded subset (real spot price) drives the per-category price index.
+    traded = projects_enriched.filter(pw.this.best_price > 0.0)
+    carbon_index = traded.groupby(pw.this.category).reduce(
+        category      = pw.this.category,
+        avg_price     = pw.reducers.avg(pw.this.best_price),
+        floor_price   = pw.reducers.min(pw.this.best_price),
+        max_price     = pw.reducers.max(pw.this.best_price),
+        total_supply  = pw.reducers.sum(pw.this.supply),
+        market_value  = pw.reducers.sum(pw.this.best_price * pw.this.supply),
+        total_listings = pw.reducers.sum(pw.this.listing_count),
+        project_count = pw.reducers.count(),
+    )
+    carbon_index = carbon_index.select(
+        *pw.this,
+        processing_timestamp = get_current_timestamp_ms(pw.this.project_count),
     )
 
     # ------------------------------------------------------------------
@@ -963,12 +1055,22 @@ def build_pipeline():
     )
 
     pw.io.postgres.write(
-        verra.filter(pw.this.project_id.is_not_none()),
+        projects_enriched.filter(pw.this.project_id.is_not_none()),
         postgres_settings=postgres_settings,
         table_name="projects",
         output_table_type="snapshot",
-        primary_key=[verra.project_id],
+        primary_key=[projects_enriched.project_id],
         name="pg_projects",
+    )
+
+    # Carbon Credit Index — live per-category benchmark (real registry ⨝ market).
+    pw.io.postgres.write(
+        carbon_index.filter(pw.this.category.is_not_none()),
+        postgres_settings=postgres_settings,
+        table_name="carbon_index",
+        output_table_type="snapshot",
+        primary_key=[carbon_index.category],
+        name="pg_carbon_index",
     )
 
     # News → price-reaction (one row per company article, persisted so it survives
@@ -986,10 +1088,11 @@ def build_pipeline():
     )
 
     print("✅ Market Intelligence Pipeline ready.")
-    print(f"   Outputs: PostgreSQL (carbon_serving) -> enriched_news, company_risk, macro_trends, high_impact_events, projects")
+    print(f"   Outputs: PostgreSQL (carbon_serving) -> enriched_news, company_risk, macro_trends, high_impact_events, projects, carbon_index")
 
     return (
-        out_enriched_news, out_company_risk, out_macro_trends, out_high_impact_events, verra
+        out_enriched_news, out_company_risk, out_macro_trends, out_high_impact_events,
+        projects_enriched, carbon_index,
     )
 
 

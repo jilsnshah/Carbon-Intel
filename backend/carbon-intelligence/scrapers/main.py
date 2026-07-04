@@ -6,6 +6,7 @@ import psycopg2
 from finance_scraper import run_finance_scraper
 from news_scraper import run_news_scraper
 from verra_scraper import run_verra_scraper
+from carbonmark_scraper import run_carbonmark_scraper
 
 print("🔥 Scraper service started")
 
@@ -146,7 +147,16 @@ if __name__ == "__main__":
         daemon=True
     )
     threads.append(t_verra)
-    
+
+    # 4. Carbonmark Scraper: real VCM spot prices, joined to Verra on project_id.
+    #    Marketplace listings move slowly; 90s is plenty and stays polite.
+    t_carbonmark = threading.Thread(
+        target=run_continuous_scraper,
+        args=("Carbonmark", run_carbonmark_scraper, 90, None),
+        daemon=True
+    )
+    threads.append(t_carbonmark)
+
     # Start all independent threads
     for t in threads:
         t.start()

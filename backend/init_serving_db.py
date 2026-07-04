@@ -118,16 +118,45 @@ def create_schema_and_triggers():
         );
         """)
 
-        # projects
+        # projects — Verra registry metadata ⨝ Carbonmark live market price.
+        # Schema must match Pathway's projects_enriched output columns exactly
+        # (Pathway upserts into this table; it does not create it). Recreated
+        # because the column set changed from the old synthetic schema.
+        cur.execute("DROP TABLE IF EXISTS projects CASCADE;")
         cur.execute("""
         CREATE TABLE IF NOT EXISTS projects (
             project_id TEXT PRIMARY KEY,
             project_name TEXT,
             country TEXT,
-            vintage INT,
-            price FLOAT,
-            available_credits INT,
-            category TEXT
+            region TEXT,
+            proponent TEXT,
+            category TEXT,
+            methodology TEXT,
+            registry_status TEXT,
+            est_annual_reductions BIGINT,
+            buy_link TEXT,
+            best_price DOUBLE PRECISION,      -- real Carbonmark best-ask $/tCO2e (0 = not traded)
+            avg_price DOUBLE PRECISION,
+            supply DOUBLE PRECISION,
+            listing_count BIGINT,
+            vintage BIGINT,
+            processing_timestamp BIGINT
+        );
+        """)
+
+        # carbon_index — live per-category benchmark (the Carbon Credit Index).
+        cur.execute("DROP TABLE IF EXISTS carbon_index CASCADE;")
+        cur.execute("""
+        CREATE TABLE IF NOT EXISTS carbon_index (
+            category TEXT PRIMARY KEY,
+            avg_price DOUBLE PRECISION,        -- mean best-ask across traded projects
+            floor_price DOUBLE PRECISION,      -- cheapest best-ask in the category
+            max_price DOUBLE PRECISION,
+            total_supply DOUBLE PRECISION,     -- Σ listed supply
+            market_value DOUBLE PRECISION,     -- Σ best_price · supply
+            total_listings BIGINT,             -- market depth
+            project_count BIGINT,              -- traded projects in category
+            processing_timestamp BIGINT
         );
         """)
 
@@ -165,7 +194,7 @@ def create_schema_and_triggers():
         """)
 
         # Attach statement-level trigger to all tables
-        tables = ['enriched_news', 'company_risk', 'macro_trends', 'projects', 'high_impact_events', 'news_impact']
+        tables = ['enriched_news', 'company_risk', 'macro_trends', 'projects', 'high_impact_events', 'news_impact', 'carbon_index']
         for table in tables:
             cur.execute(f"DROP TRIGGER IF EXISTS trigger_notify_{table} ON {table};")
             cur.execute(f"""

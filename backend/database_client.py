@@ -75,15 +75,23 @@ class DatabaseClient:
         return self._fetch_all("SELECT * FROM macro_trends ORDER BY article_count DESC NULLS LAST LIMIT %s", (limit,))
 
     def get_projects(self, limit=5000, country=None):
-        # limit stays first so positional callers (get_analytics) keep working;
-        # `country` accepted (keyword) for interface compatibility with services.
-        # projects has no updated_at — sort by price DESC as a stable business ordering.
+        # limit stays first so positional callers (get_analytics) keep working.
+        # Traded projects (real Carbonmark best_price > 0) first, then by market
+        # depth (listing_count) so the most liquid credits surface at the top.
+        order = "ORDER BY (best_price > 0) DESC, listing_count DESC NULLS LAST, best_price DESC NULLS LAST"
         if country:
             return self._fetch_all(
-                "SELECT * FROM projects WHERE country = %s ORDER BY price DESC NULLS LAST LIMIT %s",
+                f"SELECT * FROM projects WHERE country = %s {order} LIMIT %s",
                 (country, limit),
             )
-        return self._fetch_all("SELECT * FROM projects ORDER BY price DESC NULLS LAST LIMIT %s", (limit,))
+        return self._fetch_all(f"SELECT * FROM projects {order} LIMIT %s", (limit,))
+
+    def get_carbon_index(self, limit=50):
+        # Live Carbon Credit Index: per-category benchmark, largest market first.
+        return self._fetch_all(
+            "SELECT * FROM carbon_index ORDER BY market_value DESC NULLS LAST, avg_price DESC NULLS LAST LIMIT %s",
+            (limit,),
+        )
 
     def get_high_impact_events(self, limit=50):
         return self._fetch_all("SELECT * FROM high_impact_events ORDER BY risk_score DESC NULLS LAST LIMIT %s", (limit,))

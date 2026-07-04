@@ -208,6 +208,7 @@ def background_data_pusher():
         'high_impact_events_updated':(lambda: db_client.get_high_impact_events(limit=20),   'high_impact_events_updated'),
         'projects_updated':          (lambda: db_client.get_projects(limit=1000),           'projects_updated'),
         'news_impact_updated':       (lambda: db_client.get_news_impact(limit=50),          'news_impact_updated'),
+        'carbon_index_updated':      (lambda: db_client.get_carbon_index(limit=50),         'carbon_index_updated'),
     }
     
     # Last-broadcast hash per channel — used to suppress unchanged broadcasts
@@ -467,6 +468,13 @@ def get_news_impact():
     limit = request.args.get('limit', 50, type=int)
     rows = db_client.get_news_impact(limit=limit)
     return jsonify({'impacts': rows, 'count': len(rows)})
+
+@app.route('/api/carbon/index', methods=['GET'])
+def get_carbon_index():
+    """Live Carbon Credit Index — per-category benchmark (Verra registry ⨝ Carbonmark)."""
+    limit = request.args.get('limit', 50, type=int)
+    rows = db_client.get_carbon_index(limit=limit)
+    return jsonify({'index': rows, 'count': len(rows)})
 
 @app.route('/api/news/enriched', methods=['GET'])
 def get_enriched_news():

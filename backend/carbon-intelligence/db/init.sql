@@ -1,33 +1,49 @@
+-- Verra registry (REAL fields only; price/vintage/supply come from Carbonmark).
 CREATE TABLE IF NOT EXISTS verra (
   id SERIAL PRIMARY KEY,
   project_id VARCHAR(255) UNIQUE NOT NULL,
   project_name VARCHAR(500),
   description TEXT,
-  methodology VARCHAR(100),
+  methodology VARCHAR(100),          -- real protocol code(s) e.g. VM0047, ACM0006
   country VARCHAR(100),
-  vintage INT,
-  price FLOAT,
-  available_credits INT,
-  category VARCHAR(100),
+  region VARCHAR(100),               -- real (Asia, Africa, ...)
+  proponent VARCHAR(500),            -- real project developer
+  category VARCHAR(100),             -- mapped from real protocolCategories
+  protocol_category TEXT,            -- raw protocolCategories text
+  registry_status VARCHAR(100),      -- real (Under development / validation / registered ...)
+  est_annual_reductions BIGINT,      -- real estAnnualEmissionReductions (tCO2e/yr)
+  crediting_start VARCHAR(40),       -- real crediting period start
+  crediting_end VARCHAR(40),         -- real crediting period end
+  registration_date VARCHAR(40),     -- real createDate
+  vintage INT,                       -- kept for compat (unused; NULL)
+  price FLOAT,                       -- kept for compat (unused; NULL)
+  available_credits INT,             -- kept for compat (unused; NULL)
   image_url TEXT,
   buy_link TEXT,
-  registry_status VARCHAR(100),
   project_summary TEXT,
   created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
   updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
+-- Idempotent migration for existing volumes.
+ALTER TABLE verra ADD COLUMN IF NOT EXISTS region VARCHAR(100);
+ALTER TABLE verra ADD COLUMN IF NOT EXISTS proponent VARCHAR(500);
+ALTER TABLE verra ADD COLUMN IF NOT EXISTS protocol_category TEXT;
+ALTER TABLE verra ADD COLUMN IF NOT EXISTS est_annual_reductions BIGINT;
+ALTER TABLE verra ADD COLUMN IF NOT EXISTS crediting_start VARCHAR(40);
+ALTER TABLE verra ADD COLUMN IF NOT EXISTS crediting_end VARCHAR(40);
+ALTER TABLE verra ADD COLUMN IF NOT EXISTS registration_date VARCHAR(40);
 
+-- Carbonmark marketplace: REAL per-project spot aggregates (joins to verra on project_id).
+DROP TABLE IF EXISTS carbonmark;
 CREATE TABLE IF NOT EXISTS carbonmark (
-  id SERIAL PRIMARY KEY,
-  project_id VARCHAR(255) NOT NULL,
-  project_name VARCHAR(500),
-  vintage INT,
-  amount FLOAT,
-  project_summary TEXT,
-  project_link VARCHAR(500),
+  project_id VARCHAR(255) PRIMARY KEY,   -- "VCS-191" — same id space as verra
+  best_price FLOAT,                      -- min purchasePrice (best ask, headline spot $/tCO2e)
+  avg_price FLOAT,                       -- mean purchasePrice across listings
+  supply FLOAT,                          -- total listed supply
+  listing_count INT,                     -- live listings (market depth / liquidity)
+  vintage INT,                           -- vintage of the best-ask listing
   created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-  updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-  last_update TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+  updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
 CREATE TABLE IF NOT EXISTS finance (

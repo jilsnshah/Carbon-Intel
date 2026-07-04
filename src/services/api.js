@@ -29,6 +29,8 @@ export const getProjects = (limit = 200) =>
   getJSON(`/api/projects?limit=${limit}`).then((d) => d.data || [])
 export const getNewsImpact = (limit = 50) =>
   getJSON(`/api/news/impact?limit=${limit}`).then((d) => d.impacts || [])
+export const getCarbonIndex = (limit = 50) =>
+  getJSON(`/api/carbon/index?limit=${limit}`).then((d) => d.index || [])
 
 // ---- Socket.IO (live updates) ----------------------------------------------
 let socket = null
@@ -41,6 +43,7 @@ const CHANNELS = [
   'high_impact_events_updated',
   'projects_updated',
   'news_impact_updated',
+  'carbon_index_updated',
 ]
 
 export function connectSocket(onStatus) {
@@ -70,4 +73,5 @@ export const CHANNEL = {
   highImpact: 'high_impact_events_updated',
   projects: 'projects_updated',
   impact: 'news_impact_updated',
+  carbonIndex: 'carbon_index_updated',
 }
