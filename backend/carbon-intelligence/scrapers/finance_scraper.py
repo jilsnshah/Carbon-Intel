@@ -72,8 +72,17 @@ COMPANY_INFO = {
     }
 }
 
+# ESG ratings barely move — cache per-ticker for an hour so we don't hammer
+# Yahoo's ESG endpoint every 15s cycle (that would defeat the batched-quote
+# speedup and risk a ban). Quotes stay live; only the slow ESG call is cached.
+_ESG_CACHE = {}          # ticker -> (result_dict, fetched_at_epoch)
+_ESG_TTL_S = 3600
+
 def fetch_esg_from_yahoo(ticker):
-    """Fetch ESG scores from Yahoo Finance API"""
+    """Fetch ESG scores from Yahoo Finance API (1h in-process cache)."""
+    hit = _ESG_CACHE.get(ticker)
+    if hit and (time.time() - hit[1]) < _ESG_TTL_S:
+        return hit[0]
     try:
         # Yahoo Finance sustainability endpoint
         url = f'https://query2.finance.yahoo.com/v1/finance/esgChart?symbol={ticker}'
@@ -108,15 +117,19 @@ def fetch_esg_from_yahoo(ticker):
                     else:
                         rating = 'C'
                     
-                    return {
+                    res = {
                         'esg_rating': rating,
                         'esg_score': total_esg,
                         'environment_score': esg_scores.get('environmentScore'),
                         'social_score': esg_scores.get('socialScore'),
                         'governance_score': esg_scores.get('governanceScore')
                     }
+                    _ESG_CACHE[ticker] = (res, time.time())
+                    return res
     except Exception as e:
         print(f"Yahoo ESG API error for {ticker}: {e}")
+    # Cache the miss too, so a ticker without ESG data isn't retried every cycle.
+    _ESG_CACHE[ticker] = (None, time.time())
     return None
 
 def fetch_from_yahoo_query(ticker):
@@ -147,6 +160,53 @@ def fetch_from_yahoo_query(ticker):
     except Exception as e:
         print(f"Yahoo API error for {ticker}: {e}")
     return None
+
+def fetch_yahoo_batch(tickers):
+    """Fetch ALL tickers' quotes in as few HTTP calls as possible.
+
+    Yahoo's v7 /finance/quote endpoint takes a comma-separated `symbols` list and
+    returns every quote in one response — 54 tickers in 1 call instead of 54.
+    That's the free, real speedup: fewer requests => far below any rate limit =>
+    we can refresh much faster with REAL quotes (no per-ticker fan-out).
+
+    Returns {ticker: {price, change, change_percent}}. On failure returns {} and
+    the caller falls back to the per-ticker chart API.
+    """
+    out = {}
+    headers = {'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36'}
+    # v7 /quote now requires a cookie + crumb. Grab both once on a Session, then
+    # reuse for every chunk. If the handshake fails, return {} -> caller falls
+    # back to the per-ticker chart API (no crumb needed).
+    sess = requests.Session()
+    sess.headers.update(headers)
+    try:
+        sess.get('https://fc.yahoo.com/', timeout=10)  # sets A1/A3 cookies
+        crumb = sess.get('https://query1.finance.yahoo.com/v1/test/getcrumb', timeout=10).text.strip()
+        if not crumb or '<' in crumb:
+            return out
+    except Exception as e:
+        print(f"Yahoo crumb handshake failed: {e}")
+        return out
+
+    for i in range(0, len(tickers), 50):
+        chunk = tickers[i:i + 50]
+        try:
+            url = ('https://query1.finance.yahoo.com/v7/finance/quote'
+                   f'?symbols={",".join(chunk)}&crumb={requests.utils.quote(crumb)}')
+            r = sess.get(url, timeout=10)
+            if r.status_code != 200:
+                continue
+            for q in r.json().get('quoteResponse', {}).get('result', []):
+                sym = q.get('symbol')
+                price = q.get('regularMarketPrice')
+                prev = q.get('regularMarketPreviousClose')
+                if sym and price and prev:
+                    change = price - prev
+                    out[sym] = {'price': price, 'change': change,
+                                'change_percent': (change / prev) * 100}
+        except Exception as e:
+            print(f"Yahoo batch error ({chunk[0]}…): {e}")
+    return out
 
 def fetch_from_finnhub(ticker):
     """Fetch from Finnhub API (free tier, no key for basic quotes)"""
@@ -244,11 +304,15 @@ def run_finance_scraper(conn=None, tickers=None):
     cursor = conn.cursor()
     
     from concurrent.futures import ThreadPoolExecutor, as_completed
-    
+
+    # ONE batched Yahoo call for every ticker's live quote (fast + rate-safe).
+    # Per-ticker chart API stays as the fallback for anything the batch missed.
+    batch_quotes = fetch_yahoo_batch(list(tickers))
+    print(f"⚡ Batched Yahoo quote: {len(batch_quotes)}/{len(tickers)} tickers in one call")
+
     def process_ticker(ticker):
         try:
-            print(f"🔍 Fetching {ticker}...")
-            price_data = fetch_stock_data(ticker)
+            price_data = batch_quotes.get(ticker) or fetch_stock_data(ticker)
             if price_data:
                 esg_data = fetch_esg_from_yahoo(ticker)
                 

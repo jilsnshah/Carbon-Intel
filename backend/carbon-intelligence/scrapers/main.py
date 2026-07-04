@@ -135,11 +135,12 @@ if __name__ == "__main__":
     threads.append(t_news)
 
     # 2. Finance Scraper: the fast-moving signal — quotes drive risk + news→price
-    #    reaction. Kept aggressive (15s). Free Yahoo/Finnhub is the real ceiling,
-    #    not this sleep; going lower mainly amplifies the synthetic intraday tick.
+    #    reaction. Now ONE batched Yahoo call per cycle (all tickers) + hourly ESG
+    #    cache, so we're far under any rate limit and can poll every 5s for a
+    #    near-real-time feel. Still threaded for the per-ticker ESG enrichment.
     t_finance = threading.Thread(
         target=run_continuous_scraper,
-        args=("Finance", run_finance_scraper, 15, None, COMPANIES),
+        args=("Finance", run_finance_scraper, 5, None, COMPANIES),
         daemon=True
     )
     threads.append(t_finance)

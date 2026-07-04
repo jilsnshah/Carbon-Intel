@@ -205,16 +205,35 @@ def compute_confidence(
     Confidence = 0.4 * V_norm + 0.3 * D_norm + 0.3 * A_norm
     
     V_norm = min(1, article_count / 20)    saturates at 20+ articles
-    D_norm = min(1, source_count / 5)      saturates at 5+ unique sources  
-    A_norm = agreement_ratio               [0, 1], % articles pointing to same ticker
-    
+    D_norm = min(1, source_count / 5)      saturates at 5+ unique sources
+    A_norm = |mean sentiment sign|         [0, 1], directional agreement of the
+                                           window's articles (all bullish or all
+                                           bearish -> 1; evenly split -> 0)
+
+    `agreement_ratio` is now the REAL mean of per-article sentiment signs over the
+    24h window (was a hard-coded constant). abs() so a strongly one-sided negative
+    story counts as high agreement just like a one-sided positive one.
+
     One article from one source: Confidence ≈ 0.4*0.05 + 0.3*0.2 + 0.3*1.0 = 0.38
     40 articles from 6 sources: Confidence ≈ 0.4*1.0  + 0.3*1.0 + 0.3*0.9  = 0.97
     """
     v_norm = min(1.0, article_count / 20.0)
     d_norm = min(1.0, source_count / 5.0)
-    a_norm = min(1.0, max(0.0, agreement_ratio))
+    a_norm = min(1.0, abs(agreement_ratio))
     return round(W_VOLUME * v_norm + W_DIVERSITY * d_norm + W_AGREEMENT * a_norm, 4)
+
+@pw.udf
+def sent_sign_udf(s: float) -> float:
+    """Per-article sentiment DIRECTION: +1 bullish / -1 bearish / 0 neutral.
+    Averaged over the 24h window this is the real 'agreement' feeding confidence.
+    A plain UDF (not pw.if_else) so the per-row branch is unambiguous."""
+    if s is None:
+        return 0.0
+    if s > 0.05:
+        return 1.0
+    if s < -0.05:
+        return -1.0
+    return 0.0
 
 @pw.udf
 def classify_macro_theme(title: str) -> str:
@@ -543,9 +562,13 @@ def build_pipeline():
     # ------------------------------------------------------------------
 
     # 4a. Pipeline Latency Tracking
+    # sent_sign: per-article sentiment direction (+1 bullish / -1 bearish / 0
+    # neutral). Averaged over the 24h window it becomes the REAL agreement signal
+    # feeding confidence (replaces the old hard-coded constant).
     company_enriched = company_news.select(
         *pw.this,
         pipeline_latency_ms = compute_latency_ms(pw.this.inserted_at),
+        sent_sign = sent_sign_udf(pw.this.sentiment_score),
     )
 
 
@@ -623,12 +646,14 @@ def build_pipeline():
         N24 = pw.reducers.count(),
         source_count = pw.reducers.count_distinct(pw.this.source),
         sentiment_24h = pw.reducers.avg(pw.coalesce(pw.this.sentiment_score, 0.0)),
+        agreement = pw.reducers.avg(pw.this.sent_sign),
     )
     latest_24h_company = _current_company_window(w_24h_company).select(
         ticker = pw.left.ticker,
         N24 = pw.left.N24,
         source_count = pw.left.source_count,
         sentiment_24h = pw.left.sentiment_24h,
+        agreement = pw.left.agreement,
     )
 
     # Combine the 1h and 24h stats
@@ -640,6 +665,7 @@ def build_pipeline():
         N24 = pw.left.N24,
         source_count = pw.left.source_count,
         sentiment_24h = pw.left.sentiment_24h,
+        agreement = pw.left.agreement,
         N1 = pw.coalesce(pw.right.N1, 0),
         rolling_sentiment = pw.coalesce(pw.right.rolling_sentiment, 0.0),
         headline_sample = pw.coalesce(pw.right.headline_sample, ""),
@@ -655,6 +681,7 @@ def build_pipeline():
         source_count    = pw.left.source_count,
         rolling_sentiment = pw.left.rolling_sentiment,
         sentiment_24h   = pw.left.sentiment_24h,
+        agreement       = pw.left.agreement,
         change_percent  = pw.coalesce(pw.right.change_percent, 0.0),
         stock_price     = pw.coalesce(pw.right.stock_price, 0.0),
         company_name    = pw.coalesce(pw.right.company_name, ""),
@@ -671,7 +698,13 @@ def build_pipeline():
     # strong surges. Still in [0,1] for the risk / high-impact layers.
     @pw.udf
     def compute_velocity(n1: int, n24: int) -> float:
+        # Rate ratio = last-hour rate vs 24h average hourly rate. Then DAMPEN by
+        # absolute volume: min(1, n24/10). Without this, a thread with N24=2 and
+        # one recent article gives ratio 12 -> velocity pegs at 1.0 ("surge" on 2
+        # articles). The volume factor makes a real surge require real coverage;
+        # anything with >=10 articles/24h is unaffected.
         ratio = (24.0 * n1) / max(n24, 1)
+        ratio *= min(1.0, n24 / 10.0)
         return round(1.0 - 2.0 ** (-ratio), 4)
 
     company_risk = company_with_price.select(
@@ -687,7 +720,7 @@ def build_pipeline():
         confidence = compute_confidence(
             pw.this.article_count, # 24 hour article count
             pw.this.source_count,  # 24 hour unique source count
-            pw.cast(float, 1.0),   # agreement = 1.0 for company stream
+            pw.this.agreement,     # REAL directional agreement (mean sentiment sign)
         ),
     )
 
@@ -770,6 +803,7 @@ def build_pipeline():
         *pw.this,
         theme               = classify_macro_theme(pw.this.title),
         pipeline_latency_ms = compute_latency_ms(pw.this.inserted_at),
+        sent_sign = sent_sign_udf(pw.this.sentiment_score),
     )
 
     # 5b. Per-Theme Trailing Counts (last 1h and last 24h) — same correct,
@@ -827,11 +861,13 @@ def build_pipeline():
         t_end = pw.this._pw_window_end,
         N24 = pw.reducers.count(),
         source_count = pw.reducers.count_distinct(pw.this.source),
+        agreement = pw.reducers.avg(pw.this.sent_sign),
     )
     latest_24h_macro = _current_macro_window(w_24h_macro).select(
         theme = pw.left.theme,
         N24 = pw.left.N24,
         source_count = pw.left.source_count,
+        agreement = pw.left.agreement,
     )
 
     macro_stats = latest_24h_macro.join_left(
@@ -841,6 +877,7 @@ def build_pipeline():
         theme = pw.left.theme,
         article_count = pw.left.N24,
         source_count = pw.left.source_count,
+        agreement = pw.left.agreement,
         rolling_sentiment = pw.coalesce(pw.right.rolling_sentiment, 0.0),
         headline_sample = pw.coalesce(pw.right.headline_sample, ""),
         N1 = pw.coalesce(pw.right.N1, 0),
@@ -855,7 +892,7 @@ def build_pipeline():
         confidence = compute_confidence(
             pw.this.article_count,
             pw.this.source_count,
-            pw.cast(float, 0.8),   # macro articles naturally have lower entity agreement
+            pw.this.agreement,     # REAL directional agreement (mean sentiment sign)
         ),
     )
 
