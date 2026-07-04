@@ -4,6 +4,7 @@ import { ArrowLeft, ChevronRight } from 'lucide-react'
 import { getMacroTheme, getMacroNews, searchProjects } from '../services/api.js'
 import { useData } from '../DataContext.jsx'
 import { Card, KPI, NewsList } from '../components/ui.jsx'
+import { KV } from './CompanyDetail.jsx'
 import { f, dir } from '../lib.jsx'
 
 // Macro theme detail: stats + top registry projects semantically related to the
@@ -44,35 +45,19 @@ export default function MacroDetail() {
         <KPI k="Velocity" v={f(s.velocity, 2)} s={`confidence ${f(s.confidence, 2)}`} tone="up" />
       </div>
 
-      <div className="detail-cols">
+      <div className="detail-cols" style={{ marginBottom: 20 }}>
         <div className="detail-left">
-          <h3 style={{ margin: '0 0 6px', fontSize: 15 }}>Related Carbon Projects <span className="muted" style={{ fontWeight: 400, fontSize: 12 }}>— semantic match (RAG)</span></h3>
-          <Card>
-            {projects == null ? <div className="empty">searching project store…</div>
-              : projects.length === 0 ? <div className="empty">No related projects found.</div>
-              : (
-                <div className="tbl-wrap">
-                  <table>
-                    <thead><tr><th className="l">Project</th><th className="l">Category</th><th>Spot $/t</th><th></th></tr></thead>
-                    <tbody>
-                      {projects.map((p) => {
-                        const traded = p.best_price > 0
-                        return (
-                          <tr key={p.project_id} className="clik" onClick={() => nav(`/project/${p.project_id}`)}>
-                            <td className="l" style={{ maxWidth: 240, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                              <span className="sym" style={{ fontSize: 12, color: 'var(--muted)' }}>{p.project_id}</span>&nbsp; {p.project_name || p.name}
-                            </td>
-                            <td className="l"><span className="badge violet">{p.category}</span></td>
-                            <td className={traded ? 'up' : 'muted'}>{traded ? '$' + f(p.best_price, 2) : '—'}</td>
-                            <td><ChevronRight size={15} className="chev" /></td>
-                          </tr>
-                        )
-                      })}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-          </Card>
+          <h3 style={{ margin: '0 0 6px', fontSize: 15 }}>Live Signals <span className="muted" style={{ fontWeight: 400, fontSize: 12 }}>— computed by Pathway</span></h3>
+          <KV rows={[
+            ['Theme', s.theme || theme],
+            ['Sentiment (rolling)', s.rolling_sentiment != null ? <span className={dir(s.rolling_sentiment)}>{f(s.rolling_sentiment, 3)}</span> : null],
+            ['Media Velocity', s.velocity != null ? f(s.velocity, 3) : null],
+            ['Confidence', s.confidence != null ? f(s.confidence, 3) : null],
+            ['Articles — last hour', s.articles_last_hour],
+            ['Articles — last 24h', s.article_count ?? s.articles_last_24h],
+            ['Unique sources (24h)', s.source_count],
+            ['Latest headline', s.headline_sample],
+          ]} />
         </div>
         <div className="detail-right">
           <h3 style={{ margin: '0 0 6px', fontSize: 15 }}>News — last 24h {news ? `(${news.length})` : ''}</h3>
@@ -82,6 +67,36 @@ export default function MacroDetail() {
               : <NewsList items={news} />}
           </div>
         </div>
+      </div>
+
+      <div>
+        <h3 style={{ margin: '0 0 6px', fontSize: 15 }}>Related Carbon Projects <span className="muted" style={{ fontWeight: 400, fontSize: 12 }}>— semantic match (RAG)</span></h3>
+        <Card>
+          {projects == null ? <div className="empty">searching project store…</div>
+            : projects.length === 0 ? <div className="empty">No related projects found.</div>
+            : (
+              <div className="tbl-wrap">
+                <table>
+                  <thead><tr><th className="l">Project</th><th className="l">Category</th><th>Spot $/t</th><th></th></tr></thead>
+                  <tbody>
+                    {projects.map((p) => {
+                      const traded = p.best_price > 0
+                      return (
+                        <tr key={p.project_id} className="clik" onClick={() => nav(`/project/${p.project_id}`)}>
+                          <td className="l" style={{ maxWidth: 240, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                            <span className="sym" style={{ fontSize: 12, color: 'var(--muted)' }}>{p.project_id}</span>&nbsp; {p.project_name || p.name}
+                          </td>
+                          <td className="l"><span className="badge violet">{p.category}</span></td>
+                          <td className={traded ? 'up' : 'muted'}>{traded ? '$' + f(p.best_price, 2) : '—'}</td>
+                          <td><ChevronRight size={15} className="chev" /></td>
+                        </tr>
+                      )
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+        </Card>
       </div>
     </div>
   )

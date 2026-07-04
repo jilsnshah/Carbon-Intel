@@ -130,7 +130,7 @@ def run_verra_scraper(conn=None):
 
             category = map_category(protocol_category, sub_categories, protocols, project_name)
             methodology = (protocols or "VCS")[:100]
-            buy_link = f"https://registry.verra.org/app/projectDetail/{rid}"
+            buy_link = f"https://registry.verra.org/app/projectDetail/VCS/{rid}"
             description = (
                 f"{project_name} — a {category} project by {proponent or 'multiple proponents'} "
                 f"in {country} ({region or 'n/a'}), methodology {methodology}, "

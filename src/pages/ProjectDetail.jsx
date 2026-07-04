@@ -47,7 +47,7 @@ export default function ProjectDetail() {
             ['Vintage', traded && ov.vintage && ov.vintage !== 'N/A' ? ov.vintage : null],
             ['Listings', traded ? ov.listing_count : null],
             ['Registry Status', ov.registry_status],
-            ['Buy on Carbonmark', traded && ov.buy_link ? <a href={ov.buy_link} target="_blank" rel="noreferrer">Purchase ↗</a> : null],
+            ['Verra Registry', (ov.buy_link || ov.registry_url) ? <a href={ov.buy_link || ov.registry_url} target="_blank" rel="noreferrer">View on Verra ↗</a> : null],
           ]} />
           <button className="btn primary" style={{ marginTop: 16 }} onClick={() => setTab('report')}>Generate AI report →</button>
         </div>
