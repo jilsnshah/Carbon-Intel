@@ -88,6 +88,7 @@ function DetailModal({ sel, onClose }) {
   const [qa, setQa] = React.useState([])           // ask history
   const [q, setQ] = React.useState('')
   const [asking, setAsking] = React.useState(false)
+  const [elapsed, setElapsed] = React.useState(0)
 
   React.useEffect(() => { setTab('overview'); setCache({}); setQa([]); setQ('') }, [sel?.id, sel?.type])
 
@@ -130,8 +131,14 @@ function DetailModal({ sel, onClose }) {
     setAsking(false)
   }
 
-  if (!sel) return null
   const cur = cache[tab] || {}
+  React.useEffect(() => {
+    if (!cur.loading) { setElapsed(0); return }
+    const id = setInterval(() => setElapsed((e) => e + 1), 1000)
+    return () => clearInterval(id)
+  }, [cur.loading, tab])
+
+  if (!sel) return null
   const ov = cache.overview?.data || {}
   return (
     <div className="modal-back" onClick={onClose}>
@@ -160,7 +167,7 @@ function DetailModal({ sel, onClose }) {
           )}
           {(tab === 'insights' || tab === 'future' || tab === 'report') && (
             cur.loading
-              ? <div className="empty">🤖 agents generating report… (web research, may take ~10-20s)</div>
+              ? <div className="empty">🤖 agents researching &amp; writing report… {elapsed}s<br /><span style={{ fontSize: 10.5 }}>first time ~10–20s (web + LLM); cached after</span></div>
               : cur.err
                 ? <div className="empty">Error: {cur.err}</div>
                 : cur.html

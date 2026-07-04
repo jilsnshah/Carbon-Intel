@@ -32,9 +32,14 @@ except ImportError:
         return func
 
 
+# AI reports are slow (web research + LLM, ~10-20s). Cache by key so reopening a
+# company's report is instant. Reports are stable enough to cache for the session.
+_REPORT_CACHE = {}
+
+
 class CompanyService:
     """Service for detailed company information"""
-    
+
     def __init__(self, pathway_reader):
         """Initialize Company Service"""
         self.pathway_reader = pathway_reader
@@ -112,6 +117,9 @@ class CompanyService:
         Returns:
             Dict with insights text
         """
+        _ck = f"insights:{ticker.upper()}"
+        if _ck in _REPORT_CACHE:
+            return _REPORT_CACHE[_ck]
         try:
             company_data = self.get_company_details(ticker)
             
@@ -191,8 +199,8 @@ Keep the response concise."""
             insights_html = markdown.markdown(insights_text, extensions=['nl2br', 'sane_lists'])
                     
             logger.info(f"✅ Agent insights generated for {name}")
-                    
-            return {
+
+            _res = {
                 'success': True,
                 'data': {
                     'ticker': ticker,
@@ -200,6 +208,8 @@ Keep the response concise."""
                     'insights': insights_html
                 }
             }
+            _REPORT_CACHE[_ck] = _res
+            return _res
         except Exception as e:
             logger.error(f"Error generating insights for {ticker}: {e}")
             import traceback
@@ -224,8 +234,11 @@ Keep the response concise."""
         Returns:
             Dict with future impact analysis text
         """
+        _ck = f"future:{ticker.upper()}"
+        if _ck in _REPORT_CACHE:
+            return _REPORT_CACHE[_ck]
         company_data = self.get_company_details(ticker)
-        
+
         if not company_data.get('success'):
             return company_data
         
@@ -365,8 +378,8 @@ If data is missing or unverified, state that clearly. Keep the output concise.""
         analysis_html = markdown.markdown(analysis_text, extensions=['nl2br', 'sane_lists'])
         
         logger.info(f"✅ Future impact analysis generated for {name}")
-        
-        return {
+
+        _REPORT_CACHE[_ck] = {
             'success': True,
             'data': {
                 'ticker': ticker,
@@ -374,7 +387,8 @@ If data is missing or unverified, state that clearly. Keep the output concise.""
                 'analysis': analysis_html
             }
         }
-    
+        return _REPORT_CACHE[_ck]
+
     # ============================================================================
     # API ENDPOINT: /api/company/<ticker>/custom-query
     # ============================================================================

@@ -23,6 +23,9 @@ except ImportError:
     
 logger = logging.getLogger(__name__)
 
+# Cache slow AI reports (LLM ~10-20s) so reopening a project is instant.
+_REPORT_CACHE = {}
+
 
 class ProjectReportService:
     """Service for project report page with 3 sections"""
@@ -98,6 +101,9 @@ class ProjectReportService:
         Returns:
             Dict with AI-generated report
         """
+        _ck = f"report:{project_id}"
+        if _ck in _REPORT_CACHE:
+            return _REPORT_CACHE[_ck]
         try:
             # Get project details first
             project_result = self.get_project_details(project_id)
@@ -125,14 +131,17 @@ class ProjectReportService:
             else:
                 ai_report = "AI report generation is currently unavailable. Please check configuration."
             
-            return {
+            _res = {
                 'success': True,
                 'data': {
                     'report': ai_report,
                     'generated': ai_report is not None
                 }
             }
-            
+            if ai_report and 'temporarily unavailable' not in ai_report:
+                _REPORT_CACHE[_ck] = _res
+            return _res
+
         except Exception as e:
             logger.error(f"Error generating report for {project_id}: {e}")
             return {'success': False, 'error': str(e)}
