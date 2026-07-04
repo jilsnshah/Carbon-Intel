@@ -146,9 +146,72 @@ class ProjectReportService:
             logger.error(f"Error generating report for {project_id}: {e}")
             return {'success': False, 'error': str(e)}
 
+    def _project_agent(self, project):
+        """Multi-tool agent for a carbon project (web + News RAG + Carbon-project RAG),
+        same style as the company analyst. Returns (agent, user_content)."""
+        from langchain_core.tools import tool
+        from langchain_tavily import TavilySearch
+        from services.news_rag_service import search_news
+        from services.projects_rag_service import search_projects
+        llm = get_llm()
+
+        @tool
+        def search_web(query: str) -> str:
+            """Search the internet for information about this carbon project, its methodology, proponent, or region."""
+            try:
+                return str(TavilySearch(max_results=8).invoke({"query": query}))[:4000]
+            except Exception as e:
+                return f"Web search error: {e}"
+
+        @tool
+        def search_news_rag(query: str, k: int = 5) -> str:
+            """Search carbon/ESG news for coverage relevant to this project, its country, methodology or category."""
+            try:
+                results = search_news(query, k=k)
+                if not results:
+                    return "No news found."
+                return "\n".join(f"- {c['title']} ({c['source']}): {c['content'][:200]}" for c in results)
+            except Exception as e:
+                return f"News error: {e}"
+
+        @tool
+        def search_projects_rag(query: str, k: int = 5) -> str:
+            """Search comparable carbon projects (same category/methodology/region) for context."""
+            try:
+                results = search_projects(query, k=k)
+                if not results:
+                    return "No comparable projects found."
+                return "\n".join(f"- {c['name']} ({c['country']}, {c['type']})" for c in results)
+            except Exception as e:
+                return f"Projects error: {e}"
+
+        agent = create_react_agent(llm, tools=[search_web, search_news_rag, search_projects_rag], prompt="""You are an expert carbon-credit analyst. Research the given VCS project using web search, the carbon/ESG news index, and comparable-projects search, then write a COMPLETE, professional markdown report. Use these registry facts as ground truth and never invent numbers.
+
+RESEARCH PHASE: run several queries — the project name, its methodology, its proponent/developer, the country's carbon policy, and its category's market dynamics.
+
+REPORT PHASE — full markdown with sections:
+## Executive Summary
+## Project Description (methodology, location, scale)
+## Environmental Impact & Co-benefits
+## Market & Pricing (use the real Carbonmark spot given; comment on liquidity)
+## Integrity & Verification (registry status, methodology credibility)
+## Investment Considerations (strengths, risks)
+
+Be thorough and specific. If information is unavailable, say so rather than inventing it.""")
+
+        p = project
+        spot = p.get('best_price') or 0
+        facts = (f"Project ID: {p.get('project_id')}\nName: {p.get('name')}\nCategory: {p.get('category')}\n"
+                 f"Country: {p.get('country')} (region {p.get('region')})\nProponent: {p.get('proponent')}\n"
+                 f"Methodology: {p.get('methodology')}\nRegistry status: {p.get('registry_status')}\n"
+                 f"Est. annual reductions: {p.get('est_annual_reductions')} tCO2e/yr\n"
+                 f"Market: {'$'+format(spot,'.2f')+'/tCO2e ('+str(p.get('listing_count',0))+' Carbonmark listings)' if spot>0 else 'not traded on Carbonmark (registry only)'}")
+        return agent, f"Research and write a full analyst report for this carbon project. Registry facts:\n{facts}"
+
     def stream_report(self, project_id: str):
-        """Trace-event generator for a project report (single-LLM, so a couple of
-        synthetic steps + final). Yields ...{'type':'final_html','html':...}."""
+        """Trace-event generator: streams the project analyst agent's steps, then final."""
+        import markdown as _md
+        from services.agent_stream import stream_agent_events
         ck = f"report:{project_id}"
         if ck in _REPORT_CACHE:
             yield {'type': 'final_html', 'html': _REPORT_CACHE[ck]['data']['report']}
@@ -157,15 +220,15 @@ class ProjectReportService:
         if not pr.get('success'):
             yield {'type': 'final_html', 'html': f'Project {project_id} not found.'}
             return
-        p = pr['data']
-        yield {'type': 'tool', 'tool': 'Registry + market data', 'query': project_id}
-        spot = p.get('best_price') or 0
-        yield {'type': 'result', 'tool': 'Registry + market data',
-               'summary': f"{p.get('name','')} — {p.get('category','')}, {p.get('country','')}; "
-                          f"{'$'+format(spot,'.2f')+'/tCO2e ('+str(p.get('listing_count',0))+' listings)' if spot>0 else 'registry only'}"}
-        yield {'type': 'tool', 'tool': 'LLM analyst', 'query': 'writing comprehensive report'}
-        res = self.generate_project_report(project_id)
-        html = (res.get('data') or {}).get('report') or res.get('error') or 'No report.'
+        agent, user_content = self._project_agent(pr['data'])
+        final_text = ''
+        for ev in stream_agent_events(agent, user_content):
+            if ev['type'] == 'final':
+                final_text = ev['text']
+            else:
+                yield ev
+        html = _md.markdown(final_text, extensions=['nl2br', 'sane_lists'])
+        _REPORT_CACHE[ck] = {'success': True, 'data': {'report': html, 'generated': True}}
         yield {'type': 'final_html', 'html': html}
 
     def custom_query(self, project_id: str, query: str) -> Dict[str, Any]:

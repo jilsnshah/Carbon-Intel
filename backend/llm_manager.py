@@ -45,7 +45,7 @@ def _create_gemini_llm():
         llm = ChatGoogleGenerativeAI(
             model="models/gemini-2.5-flash",
             temperature=0.7,
-            max_tokens=2048,
+            max_tokens=8192,   # was 2048 — truncated long reports mid-sentence
             google_api_key=api_key
         )
         

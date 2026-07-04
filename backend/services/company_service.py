@@ -115,7 +115,6 @@ class CompanyService:
 Company to analyze: {name} ({ticker})
 Industry: {industry}
 Current ESG Rating: {esg_rating}
-Green Innovation Score: {gii_score}/100
 Market Cap: {market_cap}
 
 Search online for basic information about what the company does.
@@ -255,7 +254,7 @@ Keep the response concise."""
                 comp = comp_data['data']
                 return (f"Company: {comp.get('name','')}\nTicker: {comp.get('ticker','')}\nIndustry: {comp.get('industry','')}\n"
                         f"Stock Price: ${comp.get('stock_price',0)}\nESG Rating: {comp.get('esg_rating','N/A')}\n"
-                        f"Green Innovation Index: {comp.get('gii_score',0)}/100\nDescription: {comp.get('description','')}")
+                        f"Description: {comp.get('description','')}")
             except Exception as e:
                 return f"Error getting company info: {str(e)}"
 
@@ -265,11 +264,29 @@ Keep the response concise."""
             tools=[search, search_news_rag, search_projects_rag, get_company_info],
             prompt="""You are a Sustainability and Market Impact Analyst AI Agent. You have four tools: (1) news RAG, (2) carbon-projects RAG, (3) internet search, (4) company info.
 
-For any company, use every tool multiple times. Always start with broad queries, not just the company name. Add sector and product keywords (e.g. for Tesla also search "EV", "battery", "solar"). Apply the same logic to any company based on its industry.
+RESEARCH PHASE — use every tool multiple times before writing. Start with broad queries, not just the company name; add sector and product keywords (e.g. for Tesla also "EV", "battery", "solar"). Cover sustainability, ESG, carbon credits/offsets, climate targets & net-zero commitments, regulatory exposure, controversies, and sector trends. Use internet search + company info for official filings and verified data.
 
-Use the news RAG and carbon RAG with several wide queries covering sustainability, ESG, carbon credits, climate targets, regulatory exposure, controversies, and sector trends. Use internet search and company info to gather official filings and verified data.
+REPORT PHASE — after research, write a COMPLETE, well-structured markdown report (do NOT keep it short) with these sections, each with real detail from your research:
 
-After collecting information, create a short report: 1–2 sentence overview; how the company aligns with sustainability (verified actions only); relevant government policies; important recent news and impact; how these may influence future stock price (mark speculative). If data is missing, state that. Keep it concise.""",
+## Overview
+2–3 sentences on what the company does and its market position.
+
+## Sustainability & Climate Position
+Verified actions only — targets, emissions, renewable/efficiency programs, carbon credit involvement. Cite specifics found in research.
+
+## Regulatory & Policy Exposure
+Government policies, carbon pricing/regulation, and compliance factors affecting the company and its sector.
+
+## Recent News & Impact
+The most important recent developments and what they mean.
+
+## Carbon Market Relevance
+How the company relates to voluntary/compliance carbon markets and offset demand.
+
+## Outlook (Speculative)
+How these factors may influence future performance — clearly marked as speculative.
+
+Use markdown headings and bullet lists. If data is missing or unverified, say so explicitly rather than inventing it.""",
         )
         user_content = (f"Analyze the sustainability and future impact of {name} ({ticker_symbol}) in the {industry} industry. "
                         "Provide comprehensive analysis covering environmental impact, regulatory compliance, carbon footprint, green initiatives, and future growth projections.")

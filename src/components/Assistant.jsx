@@ -34,8 +34,8 @@ export default function Assistant() {
       </div>
       <div className="ai-input">
         <input className="input" value={input} onChange={(e) => setInput(e.target.value)}
-          onKeyDown={(e) => e.key === 'Enter' && send()} placeholder="Ask anything…" />
-        <button className="btn primary" onClick={send} disabled={busy}><Send size={15} /></button>
+          onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); send() } }} placeholder="Ask anything…" />
+        <button type="button" className="btn primary" onClick={send} disabled={busy}><Send size={15} /></button>
       </div>
     </div>
   )

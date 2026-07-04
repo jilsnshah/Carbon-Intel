@@ -21,8 +21,8 @@ function AskTab({ type, id }) {
   return (
     <div>
       <div style={{ display: 'flex', gap: 8, marginBottom: 14, maxWidth: 620 }}>
-        <input className="input" value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && send()} placeholder={`Ask anything about this ${type}…`} />
-        <button className="btn primary" onClick={send} disabled={asking}><Send size={15} /> Ask</button>
+        <input className="input" value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); send() } }} placeholder={`Ask anything about this ${type}…`} />
+        <button type="button" className="btn primary" onClick={send} disabled={asking}><Send size={15} /> Ask</button>
       </div>
       {qa.length === 0 && <div className="muted" style={{ fontSize: 13.5 }}>e.g. "What are its main climate risks?" · "Summarise recent carbon news"</div>}
       <div style={{ display: 'flex', flexDirection: 'column', gap: 10, maxWidth: 780 }}>
@@ -89,7 +89,6 @@ export default function CompanyDetail() {
             ['Name', ov.name], ['Ticker', ov.ticker], ['Industry', ov.industry],
             ['Stock Price', ov.stock_price != null ? '$' + f(ov.stock_price, 2) : null],
             ['Market Cap', ov.market_cap], ['ESG Rating', ov.esg_rating],
-            ['Green Innovation Index', ov.gii_score != null ? ov.gii_score + '/100' : null],
             ['Website', ov.website ? <a href={ov.website} target="_blank" rel="noreferrer">{ov.website}</a> : null],
           ]} />
           {ov.description && <p style={{ marginTop: 16, lineHeight: 1.6, color: 'var(--text)' }}>{ov.description}</p>}

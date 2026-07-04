@@ -380,7 +380,6 @@ Industry: {comp.get('industry', '')}
 Stock Price: ${comp.get('stock_price', 0)}
 Market Cap: {comp.get('market_cap', 'N/A')}
 ESG Rating: {comp.get('esg_rating', 'N/A')}
-Green Innovation Index: {comp.get('gii_score', 0)}/100
 Description: {comp.get('description', '')}
 Website: {comp.get('website', '')}
 """
