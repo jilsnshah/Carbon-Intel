@@ -1,6 +1,6 @@
 import React from 'react'
 import { Link } from 'react-router-dom'
-import { f, sc, sl, tsParts, captureLatencyMs, latency } from '../lib.jsx'
+import { f, sc, sl, tsParts, captureLatencyMs, latency, stripHtml } from '../lib.jsx'
 
 export function Card({ title, link, linkTo, children, right }) {
   return (
@@ -50,11 +50,13 @@ export function NewsList({ items, impactMap, onLoadMore, loadingMore, limit }) {
         const t = tsParts(n.inserted_at)
         const lat = captureLatencyMs(n)
         const imp = impactMap && n.news_id ? impactMap.get(n.news_id) : null
+        const sum = stripHtml(n.summary)
+        const showSum = sum && sum.length > 20 && !sum.startsWith((n.title || '').slice(0, 25))
         return (
           <div className="news-item" key={n.news_id || n.title}>
             <div className="h">{n.link ? <a href={n.link} target="_blank" rel="noreferrer">{n.title}</a> : n.title}</div>
-            {n.summary && n.summary !== n.title && (
-              <div className="muted" style={{ fontSize: 12.5, lineHeight: 1.45, margin: '2px 0 4px', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>{n.summary}</div>
+            {showSum && (
+              <div className="muted" style={{ fontSize: 12.5, lineHeight: 1.45, margin: '2px 0 4px', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>{sum}</div>
             )}
             <div className="m">
               <span className="ntime">{t.time}</span>

@@ -114,13 +114,35 @@ class DatabaseClient:
         return rows
 
     def get_company_news(self, ticker, limit=200):
-        # Last-24h news classified to this company, newest first.
+        # Last-24h news classified to this company, newest first. De-duplicated:
+        # the same source re-publishing an identical headline (Google News does
+        # this constantly) collapses to one row — DISTINCT ON (source, title)
+        # keeps the newest, then we re-sort by time.
         import time as _t
         cutoff = int((_t.time() - 24 * 3600) * 1_000_000)
         return self._fetch_all(
-            "SELECT * FROM enriched_news WHERE classification='company' AND ticker=%s AND inserted_at > %s "
-            "ORDER BY inserted_at DESC LIMIT %s",
+            "SELECT * FROM ("
+            "  SELECT DISTINCT ON (source, lower(title)) *"
+            "  FROM enriched_news"
+            "  WHERE classification='company' AND ticker=%s AND inserted_at > %s"
+            "  ORDER BY source, lower(title), inserted_at DESC"
+            ") t ORDER BY inserted_at DESC LIMIT %s",
             (ticker, cutoff, limit),
+        )
+
+    def get_macro_news(self, theme, limit=200):
+        # Last-24h news classified to this macro theme, newest first, same
+        # (source, title) de-duplication as the company feed.
+        import time as _t
+        cutoff = int((_t.time() - 24 * 3600) * 1_000_000)
+        return self._fetch_all(
+            "SELECT * FROM ("
+            "  SELECT DISTINCT ON (source, lower(title)) *"
+            "  FROM enriched_news"
+            "  WHERE classification='macro' AND theme=%s AND inserted_at > %s"
+            "  ORDER BY source, lower(title), inserted_at DESC"
+            ") t ORDER BY inserted_at DESC LIMIT %s",
+            (theme, cutoff, limit),
         )
 
     def get_macro_trends(self, limit=30):

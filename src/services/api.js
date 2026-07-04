@@ -31,6 +31,9 @@ export const getNewsImpact = (limit = 50) =>
   getJSON(`/api/news/impact?limit=${limit}`).then((d) => d.impacts || [])
 export const getCarbonIndex = (limit = 50) =>
   getJSON(`/api/carbon/index?limit=${limit}`).then((d) => d.index || [])
+export const getMacroTheme = (theme) => getJSON(`/api/macro/${encodeURIComponent(theme)}`).then((d) => d.data || null)
+export const getMacroNews = (theme, limit = 200) =>
+  getJSON(`/api/macro/${encodeURIComponent(theme)}/news?limit=${limit}`).then((d) => d.articles || [])
 
 // ---- Detail-page multi-agent reports ---------------------------------------
 export const getCompanyDetails = (t) => getJSON(`/api/company/${encodeURIComponent(t)}`)
@@ -60,6 +63,7 @@ export function subscribeReportStep(cb) {
   reportStepHandlers.add(cb)
   return () => reportStepHandlers.delete(cb)
 }
+export const searchProjects = (query, limit = 12) => postJSON('/api/projects/search', { query, limit }).then((d) => d.data || [])
 export const companyCustomQuery = (t, query) => postJSON(`/api/company/${encodeURIComponent(t)}/custom-query`, { query })
 export const projectCustomQuery = (id, query) => postJSON(`/api/project/${encodeURIComponent(id)}/custom-query`, { query })
 

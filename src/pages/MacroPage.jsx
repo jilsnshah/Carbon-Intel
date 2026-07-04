@@ -1,5 +1,6 @@
 import React from 'react'
-import { Search } from 'lucide-react'
+import { Search, ChevronRight } from 'lucide-react'
+import { useNavigate } from 'react-router-dom'
 import { useData } from '../DataContext.jsx'
 import { Card, KPI } from '../components/ui.jsx'
 import { f, dir } from '../lib.jsx'
@@ -8,6 +9,7 @@ import { f, dir } from '../lib.jsx'
 // unique-source diversity, rolling sentiment, media velocity and confidence.
 export default function MacroPage() {
   const { macro } = useData()
+  const nav = useNavigate()
   const [q, setQ] = React.useState('')
   const [sort, setSort] = React.useState('article_count')
 
@@ -52,12 +54,12 @@ export default function MacroPage() {
             <thead><tr>
               <th className="l">Theme</th><Th k="article_count">24h Articles</Th><Th k="articles_last_hour">1h</Th>
               <Th k="source_count">Sources</Th><Th k="rolling_sentiment">Sentiment</Th>
-              <Th k="velocity">Velocity</Th><Th k="confidence">Confidence</Th><th className="l">Latest headline</th>
+              <Th k="velocity">Velocity</Th><Th k="confidence">Confidence</Th><th className="l">Latest headline</th><th></th>
             </tr></thead>
             <tbody>
-              {rows.length === 0 && <tr><td colSpan={8}><div className="empty">no macro themes yet…</div></td></tr>}
+              {rows.length === 0 && <tr><td colSpan={9}><div className="empty">no macro themes yet…</div></td></tr>}
               {rows.map((m) => (
-                <tr key={m.theme}>
+                <tr key={m.theme} className="clik" onClick={() => nav(`/macro/${encodeURIComponent(m.theme)}`)}>
                   <td className="l sym">{m.theme}</td>
                   <td>{m.article_count ?? '—'}</td>
                   <td className="muted">{m.articles_last_hour ?? 0}</td>
@@ -66,6 +68,7 @@ export default function MacroPage() {
                   <td>{f(m.velocity, 2)}</td>
                   <td>{f(m.confidence, 2)}</td>
                   <td className="l muted" style={{ maxWidth: 340, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{m.headline_sample || '—'}</td>
+                  <td><ChevronRight size={15} className="chev" /></td>
                 </tr>
               ))}
             </tbody>

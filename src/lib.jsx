@@ -10,11 +10,25 @@ export const sl = (s) => (s == null ? 'Neutral' : s > 0.05 ? 'Positive' : s < -0
 export const riskCls = (r) => (r == null ? 'flat' : r >= 0.4 ? 'down' : r >= 0.2 ? 'warn' : 'up')
 export const p2 = (x) => String(x).padStart(2, '0')
 
+// Google-News summaries arrive as raw HTML (an <a href> plus related-coverage
+// markup). Strip all tags + decode a few entities to plain readable text.
+export function stripHtml(s) {
+  if (!s) return ''
+  return String(s)
+    .replace(/<[^>]*>/g, ' ')
+    .replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&#39;|&apos;/g, "'")
+    .replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>')
+    .replace(/https?:\/\/\S+/g, '')
+    .replace(/\s+/g, ' ').trim()
+}
+
 export function humanNum(n) {
   const v = Number(n) || 0
   if (v >= 1e9) return (v / 1e9).toFixed(1) + 'B'
   if (v >= 1e6) return (v / 1e6).toFixed(1) + 'M'
   if (v >= 1e3) return (v / 1e3).toFixed(1) + 'K'
+  if (v > 0 && v < 1) return v.toFixed(2)   // don't collapse small volumes to "0"
+  if (v > 0 && v < 100) return v.toFixed(v < 10 ? 1 : 0)
   return v.toFixed(0)
 }
 

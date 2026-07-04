@@ -530,6 +530,22 @@ def get_company_news(ticker):
     rows = db_client.get_company_news(ticker, limit=limit)
     return jsonify({'articles': rows, 'count': len(rows)})
 
+@app.route('/api/macro/<theme>', methods=['GET'])
+def get_macro_theme(theme):
+    """Stats for one macro theme (from macro_trends)."""
+    rows = db_client.get_macro_trends(200)
+    row = next((r for r in rows if r.get('theme') == theme), None)
+    if not row:
+        return jsonify({'success': False, 'error': f'Theme {theme} not found'}), 404
+    return jsonify({'success': True, 'data': row})
+
+@app.route('/api/macro/<theme>/news', methods=['GET'])
+def get_macro_news(theme):
+    """Last-24h news classified to this macro theme."""
+    limit = request.args.get('limit', 200, type=int)
+    rows = db_client.get_macro_news(theme, limit=limit)
+    return jsonify({'articles': rows, 'count': len(rows)})
+
 @app.route('/api/company/<ticker>/insights', methods=['GET'])
 def get_company_insights(ticker):
     """Get general company insights - calls CompanyService"""
