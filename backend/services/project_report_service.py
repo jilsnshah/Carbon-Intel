@@ -80,10 +80,13 @@ class ProjectReportService:
                     'est_annual_reductions': project.get('est_annual_reductions', 0),
                     'best_price': project.get('best_price', 0),
                     'price': project.get('best_price', 0),  # real Carbonmark spot (0 = not traded)
+                    'avg_price': project.get('avg_price', 0),  # avg of all Carbonmark asks
                     'listing_count': project.get('listing_count', 0),
                     'registry_status': project.get('registry_status', 'N/A'),
                     'registry_url': project.get('buy_link', ''),
+                    'buy_link': project.get('buy_link', ''),  # real Carbonmark purchase URL
                     'total_supply': project.get('supply', 0),
+                    'supply': project.get('supply', 0),
                 }
             }
             

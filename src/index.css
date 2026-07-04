@@ -146,6 +146,10 @@ select.input { cursor: pointer; }
 .empty { padding: 26px; text-align: center; color: var(--muted); font-size: 13.5px; }
 
 /* ── detail pages ───────────────────────────────────────────────────────────── */
+.detail-cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 28px; align-items: start; }
+.detail-left { min-width: 0; }
+.detail-right { min-width: 0; }
+@media (max-width: 900px) { .detail-cols { grid-template-columns: 1fr; } }
 .detail-hero { display: flex; align-items: flex-start; gap: 16px; margin-bottom: 18px; flex-wrap: wrap; }
 .detail-hero .big { font-size: 26px; font-weight: 800; letter-spacing: -.5px; }
 .tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--border); margin-bottom: 18px; }

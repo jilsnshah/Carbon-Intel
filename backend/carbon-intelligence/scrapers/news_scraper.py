@@ -61,15 +61,27 @@ def _load_companies() -> dict:
 # ---------------------------------------------------------------------------
 COMPANIES: dict = _load_companies()
 
-_keyword_processor = KeywordProcessor(case_sensitive=False)
+# TWO processors, deliberately with different case sensitivity:
+#   _kw_names   — real company names, case-INSENSITIVE ("Tesla" == "tesla").
+#   _kw_tickers — bare/$ ticker symbols, case-SENSITIVE (UPPERCASE only).
+# Why split: bare tickers collide with common lowercase English words. "SQM"
+# (Sociedad Química) vs "sqm" (square metres) — case-insensitive tagged real-
+# estate "1cr sqm" news as the company. Requiring an uppercase ticker (or $SQM)
+# kills that whole class of false positives while still catching "$SQM"/"SQM".
+_kw_names = KeywordProcessor(case_sensitive=False)
+_kw_tickers = KeywordProcessor(case_sensitive=True)
 for company_name, ticker in COMPANIES.items():
-    # Map every company name variant to its ticker symbol
-    _keyword_processor.add_keyword(company_name, ticker)
-    # Also detect bare ticker symbols like "NVDA" or "$NVDA"
-    _keyword_processor.add_keyword(ticker, ticker)
-    _keyword_processor.add_keyword(f"${ticker}", ticker)
+    # Skip name==ticker "echoes" (e.g. SQM->SQM): that's not a real name, and a
+    # case-insensitive match on it would re-introduce the lowercase collision.
+    if company_name.strip().upper() != ticker.strip().upper():
+        _kw_names.add_keyword(company_name, ticker)
+    # $TICKER is always safe; bare TICKER only if >=2 chars (a lone "D"/"O" is
+    # far too collision-prone even uppercase).
+    _kw_tickers.add_keyword(f"${ticker}", ticker)
+    if len(ticker) >= 2:
+        _kw_tickers.add_keyword(ticker, ticker)
 
-print(f"✅ FlashText loaded {len(COMPANIES)} company entries.")
+print(f"✅ FlashText loaded {len(COMPANIES)} company entries (names case-insensitive, tickers case-sensitive).")
 
 # ---------------------------------------------------------------------------
 # VADER Sentiment Analyser (deterministic, no API calls)
@@ -110,7 +122,7 @@ def classify_article(title: str, summary: str) -> Tuple[str, Optional[str]]:
     clean_summary = re.sub(r'https?://\S+', '', summary).strip()
     text = f"{clean_title} {clean_summary}"
 
-    found_tickers = _keyword_processor.extract_keywords(text)
+    found_tickers = _kw_names.extract_keywords(text) + _kw_tickers.extract_keywords(text)
 
     if found_tickers:
         # Most frequently mentioned ticker wins

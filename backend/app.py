@@ -526,7 +526,7 @@ def get_company_details(ticker):
 @app.route('/api/company/<ticker>/news', methods=['GET'])
 def get_company_news(ticker):
     """Last-24h news classified to this company."""
-    limit = request.args.get('limit', 25, type=int)
+    limit = request.args.get('limit', 200, type=int)
     rows = db_client.get_company_news(ticker, limit=limit)
     return jsonify({'articles': rows, 'count': len(rows)})
 

@@ -7,6 +7,32 @@ from psycopg2 import pool
 
 logger = logging.getLogger(__name__)
 
+# Ticker -> display name fallback, inverted from the config/companies.json name
+# dictionary. Used to fill company_name when the finance scraper didn't supply
+# one (so rows never fall back to showing a bare ticker). Prefer the shortest
+# human name per ticker as the clean brand (e.g. "Microsoft" over "Microsoft Corp").
+_TICKER_NAMES = {}
+try:
+    _cfg = os.path.join(os.path.dirname(__file__), "config", "companies.json")
+    with open(_cfg) as _f:
+        for _nm, _tk in json.load(_f).items():
+            if _nm.strip().upper() == _tk.strip().upper():
+                continue  # skip ticker-echo "names" (e.g. SQM->SQM)
+            if _tk not in _TICKER_NAMES or len(_nm) < len(_TICKER_NAMES[_tk]):
+                _TICKER_NAMES[_tk] = _nm
+except Exception as _e:  # pragma: no cover
+    logger.warning(f"companies.json name map unavailable: {_e}")
+
+def _fill_name(row):
+    # Fill when finance gave nothing OR just echoed the ticker back as the name.
+    tk = row.get("ticker")
+    cn = row.get("company_name")
+    if (not cn or cn == tk) and tk in _TICKER_NAMES:
+        row["company_name"] = _TICKER_NAMES[tk]
+    elif not cn:
+        row["company_name"] = tk
+    return row
+
 DB_CONFIG = {
     "host": "localhost",
     "port": "5432",
@@ -84,9 +110,10 @@ class DatabaseClient:
             a = m.get(r.get('ticker'))
             r['sentiment_24h'] = round(float(a['s24']), 4) if a and a['s24'] is not None else 0.0
             r['news_24h'] = int(a['n24']) if a else 0
+            _fill_name(r)
         return rows
 
-    def get_company_news(self, ticker, limit=25):
+    def get_company_news(self, ticker, limit=200):
         # Last-24h news classified to this company, newest first.
         import time as _t
         cutoff = int((_t.time() - 24 * 3600) * 1_000_000)
@@ -191,7 +218,7 @@ class DatabaseClient:
         # truth for per-ticker market state. `ticker` accepted for interface
         # compatibility with the watchlist/company services.
         if ticker:
-            return self._fetch_all("SELECT * FROM company_risk WHERE ticker = %s", (ticker,))
+            return [_fill_name(r) for r in self._fetch_all("SELECT * FROM company_risk WHERE ticker = %s", (ticker,))]
         return self.get_companies(1000)
 
     def get_company_risk(self, limit=50):

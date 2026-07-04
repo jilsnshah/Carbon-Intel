@@ -41,10 +41,13 @@ export default function ProjectDetail() {
             ['Country', ov.country], ['Region', ov.region], ['Proponent', ov.proponent],
             ['Methodology', ov.methodology],
             ['Est. Annual Reductions', ov.est_annual_reductions ? ov.est_annual_reductions.toLocaleString() + ' tCO₂e/yr' : null],
-            ['Spot Price', traded ? '$' + f(ov.best_price, 2) + '/tCO₂e' : 'not traded (registry only)'],
+            ['Spot Price (best ask)', traded ? '$' + f(ov.best_price, 2) + '/tCO₂e' : 'not traded (registry only)'],
+            ['Avg Price', traded && ov.avg_price > 0 ? '$' + f(ov.avg_price, 2) + '/tCO₂e' : null],
+            ['Supply', traded && (ov.total_supply || ov.supply) > 0 ? (ov.total_supply || ov.supply).toLocaleString() + ' credits' : null],
+            ['Vintage', traded && ov.vintage && ov.vintage !== 'N/A' ? ov.vintage : null],
             ['Listings', traded ? ov.listing_count : null],
             ['Registry Status', ov.registry_status],
-            ['Registry', ov.registry_url ? <a href={ov.registry_url} target="_blank" rel="noreferrer">Verra registry ↗</a> : null],
+            ['Buy on Carbonmark', traded && ov.buy_link ? <a href={ov.buy_link} target="_blank" rel="noreferrer">Purchase ↗</a> : null],
           ]} />
           <button className="btn primary" style={{ marginTop: 16 }} onClick={() => setTab('report')}>Generate AI report →</button>
         </div>

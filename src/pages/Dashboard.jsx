@@ -73,18 +73,21 @@ export default function Dashboard() {
         <Card title="Live News" link="All news" linkTo="/news">
           <NewsList items={news} impactMap={impactMap} limit={7} />
         </Card>
-        <Card title="High-Impact Events">
+        <Card title="High-Impact Events" link="Macro themes" linkTo="/macro">
           <div className="tbl-wrap">
             <table>
-              <thead><tr><th className="l">Type</th><th className="l">Entity</th><th>Risk</th><th>Sent</th></tr></thead>
+              <thead><tr><th className="l">Type</th><th className="l">Entity</th><th>Risk</th><th>Sent</th><th>Vel</th><th>Conf</th><th>24h</th></tr></thead>
               <tbody>
-                {highImpact.length === 0 && <tr><td colSpan={4}><Empty>none</Empty></td></tr>}
+                {highImpact.length === 0 && <tr><td colSpan={7}><Empty>none</Empty></td></tr>}
                 {highImpact.slice(0, 8).map((e, i) => (
                   <tr key={e.event_id || i}>
                     <td className="l"><span className={`badge ${e.event_type === 'MACRO_SURGE' ? 'amber' : 'red'}`}>{e.event_type === 'HIGH_IMPACT' ? 'RISK' : 'SURGE'}</span></td>
                     <td className="l sym">{e.event_type === 'HIGH_IMPACT' ? e.ticker : e.theme}</td>
                     <td className={riskCls(e.risk_score)}>{e.event_type === 'HIGH_IMPACT' ? f(e.risk_score, 2) : '—'}</td>
                     <td className={dir(e.rolling_sentiment)}>{f(e.rolling_sentiment, 2)}</td>
+                    <td className="muted">{f(e.velocity, 2)}</td>
+                    <td className="muted">{f(e.confidence, 2)}</td>
+                    <td className="muted">{e.article_count ?? '—'}</td>
                   </tr>
                 ))}
               </tbody>

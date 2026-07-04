@@ -2,8 +2,9 @@ import React from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { ArrowLeft, Send } from 'lucide-react'
 import { getCompanyDetails, getCompanyNews } from '../services/api.js'
-import { useLiveReport, useAsk, TraceList, f } from '../lib.jsx'
+import { useLiveReport, useAsk, TraceList, f, dir } from '../lib.jsx'
 import { NewsList } from '../components/ui.jsx'
+import { useData } from '../DataContext.jsx'
 
 function KV({ rows }) {
   return (
@@ -58,12 +59,14 @@ function ReportTab({ type, id, kind }) {
 
 export default function CompanyDetail() {
   const { ticker } = useParams()
+  const { companies } = useData()
+  const risk = companies.find((c) => c.ticker === ticker) || {}
   const [ov, setOv] = React.useState(null)
   const [cnews, setCnews] = React.useState(null)
   const [tab, setTab] = React.useState('overview')
   React.useEffect(() => {
     getCompanyDetails(ticker).then((r) => setOv(r?.data || {})).catch(() => setOv({}))
-    getCompanyNews(ticker, 25).then(setCnews).catch(() => setCnews([]))
+    getCompanyNews(ticker, 200).then(setCnews).catch(() => setCnews([]))
   }, [ticker])
 
   return (
@@ -89,18 +92,34 @@ export default function CompanyDetail() {
       </div>
 
       {tab === 'overview' && (!ov ? <div className="working"><span className="spin" /> loading…</div> : (
-        <div style={{ maxWidth: 620 }}>
-          <KV rows={[
-            ['Name', ov.name], ['Ticker', ov.ticker], ['Industry', ov.industry],
-            ['Stock Price', ov.stock_price != null ? '$' + f(ov.stock_price, 2) : null],
-            ['Market Cap', ov.market_cap], ['ESG Rating', ov.esg_rating],
-            ['Website', ov.website ? <a href={ov.website} target="_blank" rel="noreferrer">{ov.website}</a> : null],
-          ]} />
-          {ov.description && <p style={{ marginTop: 16, lineHeight: 1.6, color: 'var(--text)' }}>{ov.description}</p>}
-          <button className="btn primary" style={{ marginTop: 16 }} onClick={() => setTab('analysis')}>Generate AI analysis →</button>
-          <div style={{ marginTop: 24 }}>
+        <div className="detail-cols">
+          <div className="detail-left">
+            <KV rows={[
+              ['Name', ov.name], ['Ticker', ov.ticker], ['Industry', ov.industry],
+              ['Stock Price', ov.stock_price != null ? '$' + f(ov.stock_price, 2) : null],
+              ['Market Cap', ov.market_cap], ['ESG Rating', ov.esg_rating],
+              ['Website', ov.website ? <a href={ov.website} target="_blank" rel="noreferrer">{ov.website}</a> : null],
+            ]} />
+            {ov.description && <p style={{ marginTop: 16, lineHeight: 1.6, color: 'var(--text)' }}>{ov.description}</p>}
+            <div style={{ marginTop: 20 }}>
+              <h3 style={{ margin: '0 0 6px', fontSize: 15 }}>Live Signals <span className="muted" style={{ fontWeight: 400, fontSize: 12 }}>— computed by Pathway</span></h3>
+              <KV rows={[
+                ['Risk Score', risk.risk_score != null ? <span className={dir(-1 * (risk.risk_score - 0.5))}>{f(risk.risk_score, 3)}</span> : null],
+                ['Media Velocity', risk.velocity != null ? f(risk.velocity, 3) : null],
+                ['Confidence', risk.confidence != null ? f(risk.confidence, 3) : null],
+                ['Sentiment (1h rolling)', risk.rolling_sentiment != null ? <span className={dir(risk.rolling_sentiment)}>{f(risk.rolling_sentiment, 3)}</span> : null],
+                ['Sentiment (24h avg)', risk.sentiment_24h != null ? <span className={dir(risk.sentiment_24h)}>{f(risk.sentiment_24h, 3)}</span> : null],
+                ['Articles — last hour', risk.articles_last_hour],
+                ['Articles — last 24h', risk.article_count],
+                ['Unique sources (24h)', risk.source_count],
+                ['Change %', risk.change_percent != null ? <span className={dir(risk.change_percent)}>{f(risk.change_percent, 2)}%</span> : null],
+              ]} />
+            </div>
+            <button className="btn primary" style={{ marginTop: 16 }} onClick={() => setTab('analysis')}>Generate AI analysis →</button>
+          </div>
+          <div className="detail-right">
             <h3 style={{ margin: '0 0 6px', fontSize: 15 }}>News — last 24h {cnews ? `(${cnews.length})` : ''}</h3>
-            <div className="card">
+            <div className="card" style={{ maxHeight: '72vh', overflowY: 'auto' }}>
               {cnews == null ? <div className="empty">loading…</div>
                 : cnews.length === 0 ? <div className="empty">No company-tagged news for {ticker} in the last 24h.</div>
                 : <NewsList items={cnews} />}

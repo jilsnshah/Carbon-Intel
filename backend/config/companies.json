@@ -13,7 +13,6 @@
   "Amazon.com": "AMZN",
   "Oracle": "ORCL",
   "Oracle Corp": "ORCL",
-
   "KraneShares": "KRBN",
   "Global Carbon": "KRBN",
   "KraneShares Carbon": "KRBN",
@@ -51,5 +50,7 @@
   "TCS": "TCS.NS",
   "Tata Power": "TATAPOWER.NS",
   "Adani Green": "ADANIGREEN.NS",
-  "JSW Energy": "JSWENERGY.NS"
+  "JSW Energy": "JSWENERGY.NS",
+  "Sociedad Quimica y Minera": "SQM",
+  "Sociedad Quimica y Minera de Chile": "SQM"
 }

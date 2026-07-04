@@ -23,6 +23,7 @@ export default function Nav() {
           <NavLink to="/index">Credit Index</NavLink>
           <NavLink to="/projects">Carbon Projects</NavLink>
           <NavLink to="/companies">Companies</NavLink>
+          <NavLink to="/macro">Macro</NavLink>
           <NavLink to="/news">News</NavLink>
         </div>
         <div className="nav-right">

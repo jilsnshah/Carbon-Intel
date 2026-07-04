@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import { ChevronRight, Search } from 'lucide-react'
 import { useData } from '../DataContext.jsx'
 import { Card } from '../components/ui.jsx'
-import { f } from '../lib.jsx'
+import { f, humanNum } from '../lib.jsx'
 
 export default function Projects() {
   const { projects } = useData()
@@ -47,7 +47,7 @@ export default function Projects() {
           <table>
             <thead><tr>
               <th className="l">Project</th><th className="l">Category</th><th className="l">Country</th>
-              <th>Spot $/t</th><th>Listings</th><th className="l">Status</th><th></th>
+              <th>Spot $/t</th><th>Avg $/t</th><th>Supply</th><th>Vintage</th><th>Listings</th><th className="l">Status</th><th></th>
             </tr></thead>
             <tbody>
               {shown.map((p) => {
@@ -60,6 +60,9 @@ export default function Projects() {
                     <td className="l"><span className="badge violet">{p.category}</span></td>
                     <td className="l muted">{p.country}</td>
                     <td className={traded ? 'up' : 'muted'}>{traded ? '$' + f(p.best_price, 2) : '—'}</td>
+                    <td className="muted">{traded && p.avg_price > 0 ? '$' + f(p.avg_price, 2) : '—'}</td>
+                    <td className="muted">{traded && p.supply > 0 ? humanNum(p.supply) : '—'}</td>
+                    <td className="muted">{traded && p.vintage ? p.vintage : '—'}</td>
                     <td className="muted">{traded ? p.listing_count : '—'}</td>
                     <td className="l">{traded ? <span className="badge green">Traded</span> : <span className="badge gray">Registry</span>}</td>
                     <td><ChevronRight size={15} className="chev" /></td>

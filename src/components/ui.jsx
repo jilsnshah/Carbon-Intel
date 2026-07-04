@@ -33,7 +33,9 @@ export function ReactionPill({ imp }) {
   if (!imp) return null
   if (imp.status === 'MEASURED') {
     const up = (imp.reaction_pct || 0) >= 0
-    return <span className={`react ${up ? 'up' : 'down'}`}>Δ {up ? '+' : ''}{f(imp.reaction_pct, 2)}%</span>
+    const ba = imp.price_before > 0 && imp.price_after > 0
+      ? `$${f(imp.price_before, 2)} → $${f(imp.price_after, 2)}` : ''
+    return <span className={`react ${up ? 'up' : 'down'}`} title={ba}>Δ {up ? '+' : ''}{f(imp.reaction_pct, 2)}%{ba && <span className="muted" style={{ marginLeft: 4, fontWeight: 400 }}>{ba}</span>}</span>
   }
   const after = imp.market_session && imp.market_session !== 'REGULAR'
   return <span className="react pend">Δ pending{after ? '·after-hrs' : ''}</span>
@@ -51,6 +53,9 @@ export function NewsList({ items, impactMap, onLoadMore, loadingMore, limit }) {
         return (
           <div className="news-item" key={n.news_id || n.title}>
             <div className="h">{n.link ? <a href={n.link} target="_blank" rel="noreferrer">{n.title}</a> : n.title}</div>
+            {n.summary && n.summary !== n.title && (
+              <div className="muted" style={{ fontSize: 12.5, lineHeight: 1.45, margin: '2px 0 4px', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>{n.summary}</div>
+            )}
             <div className="m">
               <span className="ntime">{t.time}</span>
               <span className="muted">{n.source}</span>
