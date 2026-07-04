@@ -144,6 +144,45 @@ tbody tr:hover { background: #0f0f0f; }
 .fnbar .live.tick { animation: pulse .6s ease-out; }
 .hdr .c.tick { color: var(--amber); }
 
+/* ── clickable rows + detail modal ──────────────────────────────────────── */
+tbody tr.clik { cursor: pointer; }
+tbody tr.clik:hover { background: #16130a; box-shadow: inset 2px 0 0 var(--amber); }
+.modal-back {
+  position: fixed; inset: 0; z-index: 60; background: rgba(0,0,0,.72);
+  display: flex; align-items: center; justify-content: center; padding: 24px;
+}
+.modal {
+  width: 760px; max-width: 100%; height: 640px; max-height: calc(100vh - 48px);
+  display: flex; flex-direction: column;
+  background: var(--panel); border: 1px solid var(--amber-dim); box-shadow: 0 8px 40px rgba(0,0,0,.8);
+}
+.modal-hdr {
+  background: var(--amber); color: #000; font-weight: 700; padding: 7px 12px;
+  display: flex; justify-content: space-between; align-items: center;
+}
+.modal-sub { font-weight: 600; opacity: .7; margin-left: 6px; font-size: 11px; }
+.modal-x { cursor: pointer; padding: 0 4px; }
+.modal-tabs { display: flex; background: var(--panel-hdr); border-bottom: 1px solid var(--border); }
+.mtab {
+  padding: 7px 14px; cursor: pointer; font-size: 11px; font-weight: 700; letter-spacing: .5px;
+  color: var(--muted); border-right: 1px solid var(--border);
+}
+.mtab.on { color: var(--amber); background: var(--panel); box-shadow: inset 0 -2px 0 var(--amber); }
+.mtab:hover { color: var(--white); }
+.modal-body { flex: 1; overflow-y: auto; padding: 14px; }
+.ov { display: flex; flex-direction: column; gap: 0; }
+.ovrow { display: flex; justify-content: space-between; padding: 5px 4px; border-bottom: 1px solid #141414; font-size: 12px; }
+.ovk { color: var(--muted); text-transform: uppercase; font-size: 10.5px; letter-spacing: .4px; }
+.ovv { color: var(--white); text-align: right; }
+.ovdesc { margin-top: 10px; color: var(--text); font-size: 12px; line-height: 1.5; }
+.report { color: var(--text); font-size: 12.5px; line-height: 1.6; }
+.report h1, .report h2, .report h3 { color: var(--amber); font-size: 13px; margin: 12px 0 6px; }
+.report ul, .report ol { padding-left: 20px; margin: 6px 0; }
+.report a { color: var(--amber); }
+.report strong { color: var(--white); }
+.askwrap { display: flex; flex-direction: column; height: 100%; }
+.askhist { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; margin-bottom: 8px; }
+
 /* ── AI assistant chat ──────────────────────────────────────────────────── */
 .ai-fab {
   position: fixed; right: 16px; bottom: 34px; z-index: 50;

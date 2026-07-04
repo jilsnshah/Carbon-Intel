@@ -2,6 +2,8 @@ import React from 'react'
 import {
   getAnalytics, getEnrichedNews, getCompanyRisk, getMacroTrends, getHighImpact, getProjects,
   getNewsImpact, getCarbonIndex, sendChat, connectSocket, onUpdate, CHANNEL,
+  getCompanyDetails, getCompanyInsights, getCompanyFutureImpact,
+  getProjectDetails, getProjectReport, companyCustomQuery, projectCustomQuery,
 } from './services/api.js'
 
 // ── helpers ────────────────────────────────────────────────────────────────
@@ -73,6 +75,121 @@ function FlashNum({ value, digits = 2, signed = false, color = false }) {
     : `${signed && value >= 0 ? '+' : ''}${Number(value).toFixed(digits)}`
   const cls = color ? dir(value) : ''
   return <span className={`${cls} ${fl}`}>{txt}</span>
+}
+
+// ── Detail overlay: multi-agent reports for a company or project ─────────────
+function DetailModal({ sel, onClose }) {
+  const isCompany = sel?.type === 'company'
+  const tabs = isCompany
+    ? [['overview', 'OVERVIEW'], ['insights', 'AI INSIGHTS'], ['future', 'FUTURE IMPACT'], ['ask', 'ASK']]
+    : [['overview', 'OVERVIEW'], ['report', 'AI REPORT'], ['ask', 'ASK']]
+  const [tab, setTab] = React.useState('overview')
+  const [cache, setCache] = React.useState({})     // tab -> {loading, html, data}
+  const [qa, setQa] = React.useState([])           // ask history
+  const [q, setQ] = React.useState('')
+  const [asking, setAsking] = React.useState(false)
+
+  React.useEffect(() => { setTab('overview'); setCache({}); setQa([]); setQ('') }, [sel?.id, sel?.type])
+
+  // lazy-load a tab's report the first time it's opened
+  React.useEffect(() => {
+    if (!sel || tab === 'ask' || cache[tab]) return
+    let alive = true
+    setCache((c) => ({ ...c, [tab]: { loading: true } }))
+    const run = async () => {
+      try {
+        let r
+        if (isCompany) {
+          if (tab === 'overview') r = await getCompanyDetails(sel.id)
+          else if (tab === 'insights') r = await getCompanyInsights(sel.id)
+          else if (tab === 'future') r = await getCompanyFutureImpact(sel.id)
+        } else {
+          if (tab === 'overview') r = await getProjectDetails(sel.id)
+          else if (tab === 'report') r = await getProjectReport(sel.id)
+        }
+        if (!alive) return
+        const d = r?.data || {}
+        const html = d.insights || d.analysis || d.report || null
+        setCache((c) => ({ ...c, [tab]: { loading: false, html, data: d, err: r?.success === false ? (r.error || 'failed') : null } }))
+      } catch (e) {
+        if (alive) setCache((c) => ({ ...c, [tab]: { loading: false, err: 'request failed' } }))
+      }
+    }
+    run()
+    return () => { alive = false }
+  }, [tab, sel])
+
+  async function ask() {
+    const text = q.trim()
+    if (!text || asking) return
+    setQ(''); setQa((a) => [...a, { role: 'user', text }]); setAsking(true)
+    try {
+      const r = isCompany ? await companyCustomQuery(sel.id, text) : await projectCustomQuery(sel.id, text)
+      setQa((a) => [...a, { role: 'bot', html: r?.data?.answer || r?.error || 'No answer.' }])
+    } catch { setQa((a) => [...a, { role: 'bot', html: 'Request failed.' }]) }
+    setAsking(false)
+  }
+
+  if (!sel) return null
+  const cur = cache[tab] || {}
+  const ov = cache.overview?.data || {}
+  return (
+    <div className="modal-back" onClick={onClose}>
+      <div className="modal" onClick={(e) => e.stopPropagation()}>
+        <div className="modal-hdr">
+          <span>{isCompany ? '◆ COMPANY' : '◆ CARBON PROJECT'} — {sel.name || sel.id} <span className="modal-sub">{sel.id}</span></span>
+          <span className="modal-x" onClick={onClose}>✕</span>
+        </div>
+        <div className="modal-tabs">
+          {tabs.map(([k, label]) => (
+            <span key={k} className={`mtab ${tab === k ? 'on' : ''}`} onClick={() => setTab(k)}>{label}</span>
+          ))}
+        </div>
+        <div className="modal-body">
+          {tab === 'overview' && (
+            cur.loading ? <div className="empty">loading…</div> :
+            <div className="ov">
+              {(isCompany
+                ? [['Name', ov.name], ['Ticker', ov.ticker], ['Industry', ov.industry], ['Stock Price', ov.stock_price != null ? '$' + ov.stock_price : null], ['Market Cap', ov.market_cap], ['ESG Rating', ov.esg_rating], ['Green Innovation Index', ov.gii_score != null ? ov.gii_score + '/100' : null], ['Website', ov.website]]
+                : [['Project', ov.name], ['Country', ov.country], ['Region', ov.region], ['Proponent', ov.proponent], ['Category', ov.category], ['Methodology', ov.methodology], ['Est. Annual Reductions', ov.est_annual_reductions ? ov.est_annual_reductions + ' tCO₂e/yr' : null], ['Spot Price', ov.best_price > 0 ? '$' + Number(ov.best_price).toFixed(2) + '/tCO₂e · ' + (ov.listing_count || 0) + ' listings' : 'not traded (registry only)'], ['Registry Status', ov.registry_status]]
+              ).filter(([, v]) => v != null && v !== '').map(([k, v]) => (
+                <div className="ovrow" key={k}><span className="ovk">{k}</span><span className="ovv">{v}</span></div>
+              ))}
+              {isCompany && ov.description && <p className="ovdesc">{ov.description}</p>}
+            </div>
+          )}
+          {(tab === 'insights' || tab === 'future' || tab === 'report') && (
+            cur.loading
+              ? <div className="empty">🤖 agents generating report… (web research, may take ~10-20s)</div>
+              : cur.err
+                ? <div className="empty">Error: {cur.err}</div>
+                : cur.html
+                  ? <div className="report" dangerouslySetInnerHTML={{ __html: cur.html }} />
+                  : <div className="empty">No report generated.</div>
+          )}
+          {tab === 'ask' && (
+            <div className="askwrap">
+              <div className="askhist">
+                {qa.length === 0 && <div className="empty">Ask anything about {sel.name || sel.id}.</div>}
+                {qa.map((m, i) => (
+                  <div key={i} className={`ai-msg ${m.role}`}>
+                    {m.role === 'user'
+                      ? <div className="ai-bubble">{m.text}</div>
+                      : <div className="ai-bubble" dangerouslySetInnerHTML={{ __html: m.html }} />}
+                  </div>
+                ))}
+                {asking && <div className="ai-msg bot"><div className="ai-bubble ai-typing">thinking…</div></div>}
+              </div>
+              <div className="ai-input">
+                <input value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && ask()} placeholder={`Ask about ${sel.name || sel.id}…`} />
+                <button onClick={ask} disabled={asking}>ASK</button>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  )
 }
 
 // ── AI agent chat (EcoInvest assistant) ──────────────────────────────────────
@@ -158,7 +275,7 @@ function Tape({ companies }) {
 }
 
 // ── tables ───────────────────────────────────────────────────────────────────
-function CompanyTable({ items }) {
+function CompanyTable({ items, onSelect }) {
   if (!items.length) return <Empty w="company risk" />
   const rows = [...items].sort((a, b) => (b.risk_score || 0) - (a.risk_score || 0))
   return (
@@ -167,7 +284,7 @@ function CompanyTable({ items }) {
         <th className="l">TKR</th><th>LAST</th><th>CHG%</th><th>RISK</th><th>VEL</th><th>CONF</th><th>24H</th><th>SENT</th>
       </tr></thead>
       <tbody>{rows.map((c) => (
-        <tr key={c.ticker}>
+        <tr key={c.ticker} className="clik" onClick={() => onSelect?.({ type: 'company', id: c.ticker, name: c.company_name || c.ticker })}>
           <td className="l sym">{c.ticker}</td>
           <td><FlashNum value={c.stock_price} digits={2} /></td>
           <td className={dir(c.change_percent)}><FlashNum value={c.change_percent} digits={2} signed /></td>
@@ -261,7 +378,7 @@ function CarbonIndex({ items }) {
 }
 
 // Registry projects, enriched with real Carbonmark spot where traded.
-function ProjectsTable({ items }) {
+function ProjectsTable({ items, onSelect }) {
   if (!items.length) return <Empty w="projects" />
   const rows = [...items]
     .sort((a, b) => (b.best_price > 0) - (a.best_price > 0) || (b.listing_count || 0) - (a.listing_count || 0))
@@ -274,7 +391,7 @@ function ProjectsTable({ items }) {
       <tbody>{rows.map((p) => {
         const traded = p.best_price > 0
         return (
-          <tr key={p.project_id || p.id}>
+          <tr key={p.project_id || p.id} className="clik" onClick={() => onSelect?.({ type: 'project', id: p.project_id || p.id, name: p.project_name || p.name })}>
             <td className="l" style={{ maxWidth: 210, overflow: 'hidden', textOverflow: 'ellipsis' }}>{p.project_name || p.name}</td>
             <td className="l" style={{ color: 'var(--violet)', fontSize: 10 }}>{p.category}</td>
             <td className="l" style={{ color: 'var(--muted)' }}>{p.country}</td>
@@ -377,6 +494,7 @@ export default function App() {
   const [projects, setProjects] = React.useState([])
   const [impact, setImpact] = React.useState([])
   const [carbonIndex, setCarbonIndex] = React.useState([])
+  const [sel, setSel] = React.useState(null)   // {type,id,name} for detail modal
 
   React.useEffect(() => {
     getAnalytics().then(setAnalytics).catch(() => {})
@@ -456,7 +574,7 @@ export default function App() {
         <div className="grid">
           <div className="band">Carbon Market</div>
           <Panel title="◆ Carbon Credit Index — VCM benchmark (Verra ⨝ Carbonmark)" count={carbonIndex.length} cls="span2"><CarbonIndex items={carbonIndex} /></Panel>
-          <Panel title="Carbon Projects — live spot & registry" count={projects.length}><ProjectsTable items={projects} /></Panel>
+          <Panel title="Carbon Projects — live spot & registry" count={projects.length}><ProjectsTable items={projects} onSelect={setSel} /></Panel>
 
           <div className="band">Market Intelligence</div>
           <Panel title="Live News" count={news.length}><News items={news} onLoadMore={loadMore} loadingMore={loadingMore} impactMap={impactMap} /></Panel>
@@ -464,7 +582,7 @@ export default function App() {
           <Panel title="High-Impact Events" count={highImpact.length}><HighImpactTable items={highImpact} /></Panel>
 
           <div className="band">Carbon-Economy Equities</div>
-          <Panel title="Company Risk — carbon-exposed tickers" count={companies.length} cls="span3"><CompanyTable items={companies} /></Panel>
+          <Panel title="Company Risk — carbon-exposed tickers" count={companies.length} cls="span3"><CompanyTable items={companies} onSelect={setSel} /></Panel>
         </div>
       </div>
 
@@ -478,6 +596,7 @@ export default function App() {
         <span className={`live ${live ? '' : 'off'}`}>{live ? '● LIVE — streaming' : '● OFFLINE'}</span>
       </div>
       <Assistant />
+      <DetailModal sel={sel} onClose={() => setSel(null)} />
     </div>
   )
 }

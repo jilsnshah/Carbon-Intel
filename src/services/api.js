@@ -32,6 +32,22 @@ export const getNewsImpact = (limit = 50) =>
 export const getCarbonIndex = (limit = 50) =>
   getJSON(`/api/carbon/index?limit=${limit}`).then((d) => d.index || [])
 
+// ---- Detail-page multi-agent reports ---------------------------------------
+export const getCompanyDetails = (t) => getJSON(`/api/company/${encodeURIComponent(t)}`)
+export const getCompanyInsights = (t) => getJSON(`/api/company/${encodeURIComponent(t)}/insights`)
+export const getCompanyFutureImpact = (t) => getJSON(`/api/company/${encodeURIComponent(t)}/future-impact`)
+export const getProjectDetails = (id) => getJSON(`/api/project/${encodeURIComponent(id)}`)
+export const getProjectReport = (id) => getJSON(`/api/project/${encodeURIComponent(id)}/report`)
+
+async function postJSON(path, body) {
+  const res = await fetch(`${API_BASE}${path}`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  })
+  return res.json().catch(() => ({}))
+}
+export const companyCustomQuery = (t, query) => postJSON(`/api/company/${encodeURIComponent(t)}/custom-query`, { query })
+export const projectCustomQuery = (id, query) => postJSON(`/api/project/${encodeURIComponent(id)}/custom-query`, { query })
+
 // ---- AI agent chat ----------------------------------------------------------
 export async function sendChat(message, sessionId = 'terminal') {
   const res = await fetch(`${API_BASE}/api/chat`, {
