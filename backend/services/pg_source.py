@@ -6,6 +6,7 @@ files), so the FAISS-on-disk RAG indexes are fed from here. FAISS still persists
 to disk; only the *source* of documents moved from stale files to live Postgres.
 """
 
+import os
 import logging
 import psycopg2
 from psycopg2.extras import RealDictCursor
@@ -13,8 +14,8 @@ from psycopg2.extras import RealDictCursor
 logger = logging.getLogger(__name__)
 
 _DB = {
-    "host": "localhost", "port": "5432", "dbname": "carbon_serving",
-    "user": "carbon", "password": "carbonpw",
+    "host": os.getenv("DB_HOST", "localhost"), "port": os.getenv("DB_PORT", "5432"),
+    "dbname": "carbon_serving", "user": "carbon", "password": "carbonpw",
 }
 
 

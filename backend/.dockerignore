@@ -1,0 +1,10 @@
+.venv
+test_env
+__pycache__
+*.pyc
+.env
+*.log
+carbon-intelligence/server/output
+faiss_index
+*.faiss
+.pytest_cache

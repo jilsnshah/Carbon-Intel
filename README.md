@@ -1,379 +1,133 @@
-# EcoInvest - Carbon Intelligence & ESG Investment Platform
+# Carbon Market Intelligence Platform
 
-A full-stack ESG and carbon market intelligence platform with real-time data scraping, AI-powered insights, RAG-based search, and interactive dashboards.
+A real-time **"Bloomberg terminal for carbon credits"** — a streaming data platform that turns the live Verra registry, the Carbonmark marketplace, equity quotes and global climate news into a single, always-on intelligence terminal for the voluntary carbon market (VCM).
 
-[![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https://github.com/jilsnshah/final_team58)
-
-## 📚 Documentation
-
-- [Deployment Guide](./DEPLOYMENT.md) - Complete deployment instructions for Vercel & cloud platforms
-- [API Documentation](#) - Backend API reference
-- [Architecture Overview](#architecture) - System design and data flow
-
-## 🚀 Quick Start
-
-### Prerequisites
-
-- Docker & Docker Compose
-- Node.js 18+ (for frontend development)
-- Python 3.13+ (for backend development)
-- 8GB+ RAM recommended
-
-### One-Command Startup
-
-```bash
-# Start entire backend infrastructure
-docker-compose up -d --build
-
-# Start frontend (in a new terminal)
-npm install
-npm run dev
-```
-
-That's it! Everything starts together:
-
-- ✅ PostgreSQL Database (port 5432)
-- ✅ Kafka & Zookeeper (messaging)
-- ✅ Debezium (change data capture)
-- ✅ Redis (caching)
-- ✅ Pathway RAG Service (AI vectors)
-- ✅ Data Scrapers (news, finance, projects)
-- ✅ Flask Backend API (port 5001)
-
-Frontend will be available at: http://localhost:5173
-
-## 📊 What's Running
-
-### Backend Services
-
-| Service          | Port  | Description                |
-| ---------------- | ----- | -------------------------- |
-| **Backend API**  | 5001  | Flask REST API + WebSocket |
-| **PostgreSQL**   | 5432  | Main database              |
-| **Pathway gRPC** | 50051 | RAG/Vector search service  |
-| **Kafka**        | 29092 | Message streaming          |
-| **Debezium**     | 8083  | CDC connector              |
-| **Redis**        | 6379  | Cache layer                |
-
-### Data Sources
-
-- **News**: 22 RSS feeds + NewsAPI (1000+ articles)
-- **Finance**: Yahoo Finance (39 ESG stocks)
-- **Projects**: Verra Registry (4,810+ carbon projects)
-- **Updates**: Every 2 minutes
-
-## 🎯 Features
-
-### Dashboard
-
-- Real-time news feed with sentiment analysis
-- Company watchlist with ESG ratings
-- Market analytics and trends
-- Live data updates via WebSocket
-- **AI Chatbot** - Comprehensive assistant with multi-tool access
-
-### AI Chatbot (`/api/chat`)
-
-Powered by **Google Gemini 2.0 Flash** with LangChain v1 agents:
-
-**Capabilities:**
-- 🔍 **RAG Search** - News & carbon projects vector search
-- 📊 **Company Analysis** - Multi-level insights (basic → insights → future impact)
-- 🌐 **Web Search** - Real-time internet search via Tavily
-- 📈 **Project Reports** - AI-generated carbon project analysis
-- 🧭 **Navigation** - Control frontend (theme, pages, watchlist)
-- 💬 **Conversation Memory** - Persistent chat history per session
-- ⚡ **Middleware** - Auto-trimming to 10 most recent messages
-
-**Tools Available:**
-- `search_carbon_news` - RAG search news articles
-- `search_carbon_projects` - RAG search carbon projects
-- `get_detailed_company_info` - Company details (stock, ESG, GII)
-- `get_company_insights` - AI sustainability insights
-- `get_company_future_impact` - Multi-agent future analysis
-- `get_project_details` - Carbon project information
-- `get_project_report` - AI project reports
-- `list_available_companies` - Browse database
-- `add_to_watchlist` / `remove_from_watchlist` - Manage watchlist
-- `go_to_company` / `go_to_projects` - Navigate pages
-- `change_theme` - Toggle dark/light mode
-
-### Company Reports (`/api/company/:ticker`)
-
-- **Basic Details** - Stock price, ESG rating, GII score
-- **AI Insights** - Sustainability analysis powered by Gemini
-- **Future Impact Analysis** - Multi-agent system using:
-  - News RAG search
-  - Projects RAG search  
-  - Internet search (Tavily)
-  - Company data lookup
-- **Custom Chat** - Ask anything about the company with conversation memory
-
-### Projects Marketplace
-
-- 4,810+ verified carbon projects
-- Filter by country, category, price
-- AI-generated project reports
-- Real-time credit availability
-
-## 🛠️ Development
-
-### Backend Development
-
-```bash
-cd backend
-
-# Install dependencies
-pip install -r requirements.txt
-
-# Configure environment
-cp .env.example .env
-# Edit .env with your API keys:
-# - GOOGLE_API_KEY (required for AI features)
-# - TAVILY_API_KEY (required for web search)
-# - NEWS_API_KEY (optional, for NewsAPI scraping)
-
-# Run locally (without Docker)
-python app.py
-```
-
-### Frontend Development
-
-```bash
-# Install dependencies
-npm install
-
-# Start dev server with hot reload
-npm run dev
-
-# Build for production
-npm run build
-```
-
-### Environment Variables
-
-Create `.env` file in project root:
-
-```env
-# Backend API
-VITE_API_URL=http://localhost:5001
-VITE_WS_URL=http://localhost:5001
-```
-
-Backend `.env` at `backend/.env`:
-
-```env
-# Flask Configuration
-FLASK_ENV=development
-FLASK_PORT=5000
-
-# Database
-DB_HOST=localhost
-DB_PORT=5432
-DB_NAME=carbon_intel
-DB_USER=carbon
-DB_PASSWORD=carbonpw
-
-# AI/LLM (REQUIRED)
-GOOGLE_API_KEY=your_gemini_api_key_here
-TAVILY_API_KEY=your_tavily_api_key_here
-
-# Optional
-NEWS_API_KEY=your_newsapi_key_here
-```
-
-**Get API Keys:**
-- Google Gemini: https://makersuite.google.com/app/apikey
-- Tavily Search: https://tavily.com/
-- NewsAPI: https://newsapi.org/
-
-## 📦 Tech Stack
-
-### Frontend
-
-- **React 18** + **Vite**
-- **TailwindCSS** for styling
-- **React Router** for navigation
-- **Socket.IO** for real-time updates
-- **Lucide Icons**
-
-### Backend
-
-- **Flask** + **Flask-SocketIO**
-- **PostgreSQL** with CDC via Debezium
-- **Pathway** for RAG/Vector search
-- **Redis** for caching
-- **Kafka** for event streaming
-
-### AI/LLM Stack
-
-- **Google Gemini 2.0 Flash** - Primary LLM
-- **LangChain v1** - Agent framework
-- **LangGraph** - Agent orchestration with memory
-- **Tavily** - Web search tool
-- **FAISS** - Vector store for RAG
-- **HuggingFace Embeddings** - sentence-transformers/all-MiniLM-L6-v2
-- **RecursiveCharacterTextSplitter** - Text chunking (1000 chars, 200 overlap)
-
-### Data Collection
-
-- **22 RSS feeds** (Google News)
-- **NewsAPI** integration
-- **Yahoo Finance** API
-- **Verra Registry** scraper
-- **NewsAPI** integration
-- **Yahoo Finance** API
-- **Verra Registry** scraper
-
-## 🔧 Useful Commands
-
-### Docker Management
-
-```bash
-# Start everything
-docker-compose up -d --build
-
-# View logs
-docker-compose logs -f
-
-# View specific service logs
-docker-compose logs -f backend
-docker-compose logs -f scrapers
-
-# Stop everything
-docker-compose down
-
-# Reset database (WARNING: deletes all data)
-docker-compose down -v
-docker-compose up -d --build
-```
-
-### Database Access
-
-```bash
-# Connect to PostgreSQL
-docker exec -it carbon_postgres psql -U carbon -d carbon_intel
-
-# Check data counts
-docker exec carbon_postgres psql -U carbon -d carbon_intel -c "
-  SELECT
-    (SELECT COUNT(*) FROM news) as news_count,
-    (SELECT COUNT(*) FROM finance) as finance_count,
-    (SELECT COUNT(*) FROM verra) as projects_count;
-"
-```
-
-### API Testing
-
-```bash
-# Test backend health
-curl http://localhost:5001/api/analytics | jq
-
-# Get companies
-curl http://localhost:5001/api/companies | jq
-
-# Get news
-curl http://localhost:5001/api/news?limit=10 | jq
-
-# Get projects
-curl http://localhost:5001/api/projects?limit=10 | jq
-
-# Get company insights
-curl http://localhost:5001/api/company/TSLA/insights | jq
-```
-
-## 🐛 Troubleshooting
-
-### Backend not accessible
-
-- Check if Docker containers are running: `docker ps`
-- Verify backend logs: `docker-compose logs backend`
-- Ensure port 5001 is not in use: `lsof -i :5001`
-
-### No data showing
-
-- Wait 2-3 minutes for scrapers to populate data
-- Check scraper logs: `docker-compose logs scrapers`
-- Verify database: `docker exec carbon_postgres psql -U carbon -d carbon_intel -c "SELECT COUNT(*) FROM news;"`
-
-### Frontend errors
-
-- Clear browser cache
-- Reinstall dependencies: `rm -rf node_modules package-lock.json && npm install`
-- Check API URL in `.env` file
-
-### Scrapers not updating
-
-- Check NEWS_API_KEY is configured in `backend/.env`
-- View scraper logs: `docker-compose logs -f scrapers`
-- Restart scrapers: `docker-compose restart scrapers`
-
-## 📈 Performance
-
-- **Backend**: Handles 1000+ requests/min
-- **Database**: 5000+ projects, 1000+ news articles
-- **Scraper**: Updates every 2 minutes
-- **WebSocket**: Real-time updates every 10 seconds
-- **Cache**: Redis for sub-second response times
-- **RAG Search**: FAISS vector search with incremental updates
-- **AI Agents**: Multi-tool orchestration with LangGraph memory
-
-## 🌐 Production Deployment
-
-**Frontend**: Deployed on Vercel (automatic deployments from `main` branch)
-**Backend**: Deploy on Railway, Render, or Heroku (see [DEPLOYMENT.md](./DEPLOYMENT.md))
-
-### Quick Deploy to Vercel
-
-1. Fork/clone this repository
-2. Push to your GitHub
-3. Import to Vercel
-4. Add environment variables:
-   - `VITE_API_URL` - Your backend URL
-   - `VITE_WS_URL` - Your backend WebSocket URL
-5. Deploy!
-
-See [complete deployment guide](./DEPLOYMENT.md) for backend options.
-
-## 🔐 Security Notes
-
-- Change default PostgreSQL password in production
-- Never commit API keys to git
-- Use environment variables for secrets (see `.env.example`)
-- Enable CORS only for trusted domains
-- API keys required: `GOOGLE_API_KEY`, `TAVILY_API_KEY`
-
-## 🤖 AI Architecture
-
-### RAG Services (Incremental Updates)
-
-**News RAG** (`services/news_rag_service.py`):
-- Monitors `news.jsonl` for changes
-- Uses MD5 hashing (title|link|published) to track indexed articles
-- Only adds new articles to FAISS vector store
-- Background thread checks every 60 seconds
-- Returns: title, source, link, published, sentiment, content, score
-
-**Projects RAG** (`services/projects_rag_service.py`):
-- Monitors `projects.jsonl` for changes
-- Uses MD5 hashing (project_id|name|registry) to track indexed projects
-- Incremental FAISS updates only
-- Returns: name, registry, country, type, methodology, status, content, score
-
-### Agent Middleware
-
-**Message Limiting** (`@before_agent` decorator):
-- Automatically trims conversations to 10 most recent messages
-- Prevents token overflow
-- Applied to both aibot and company chat agents
-
-### LangChain v1 Migration
-
-Updated from v0 to v1 with:
-- `create_agent()` from `langchain.agents`
-- `@before_agent` middleware from `langchain.agents.middleware`
-- `MemorySaver` from `langgraph.checkpoint.memory`
-- `system_prompt` parameter instead of `prompt`
-- Thread-based memory via `config={"configurable": {"thread_id": "..."}}`
+Everything is **real data** and **computed live**: no mock rows, no batch jobs, no page reloads. A change in the source shows up on screen within seconds over WebSockets.
 
 ---
+
+## What it does
+
+- **Carbon Credit Index** — a live VCM benchmark by category (Forestry, Renewable Energy, …), built by joining the **Verra VCS registry** (project metadata) with **Carbonmark** marketplace best-asks. Real spot prices, floor/avg/max, supply and market value per category.
+- **5,000+ carbon projects** — the full Verra VCS registry, enriched with live Carbonmark prices where a project is actively traded, each with an AI research report.
+- **Company risk** — carbon-exposed equities scored live on a composite risk model from news sentiment, media velocity and price confirmation.
+- **Macro themes** — climate/policy narratives clustered from the news stream, each clickable for its stats, related projects (RAG) and 24h news.
+- **High-impact events** — automatic detection of genuine risk spikes and macro coverage surges.
+- **News → price reaction** — every company headline is temporally as-of-joined to the price stream to measure the actual market reaction (Δ%) after publication.
+- **AI layer** — a floating multi-tool agent (web search + news RAG + projects RAG) plus per-company / per-project multi-agent research reports that stream their reasoning trace live.
+
+---
+
+## Architecture
+
+```
+ RSS + REST APIs                 Change Data Capture            Stream analytics
+┌─────────────────┐   raw    ┌───────────────┐  Debezium  ┌──────────┐   ┌────────────────┐
+│ Scrapers        │─────────▶│ PostgreSQL    │───────────▶│  Kafka   │──▶│    Pathway     │
+│ Verra·Carbonmark│  upserts │ (carbon_intel)│    CDC      └──────────┘   │ (ALL analytics)│
+│ Yahoo·GoogleNews│          └───────────────┘                            └───────┬────────┘
+└─────────────────┘                                                               │ snapshot upserts
+                                                                                  ▼
+   React (Vite)          Socket.IO + REST            Flask + Socket.IO    ┌────────────────┐
+┌─────────────────┐  live  ┌──────────────────┐  NOTIFY  ┌────────────┐  │ PostgreSQL     │
+│ Terminal UI     │◀───────│ pusher (LISTEN)  │◀─────────│  serving   │◀─│ (carbon_serving)│
+│ router · charts │  WS    │ REST + AI agents │ triggers │  layer     │  └────────────────┘
+└─────────────────┘        └──────────────────┘          └────────────┘
+```
+
+- **Pathway owns 100% of the analytics.** Sliding windows, temporal as-of joins, groupby/reduce — risk, velocity, confidence, sentiment, the Carbon Index and news→price reaction are all computed in the stream, not in the app.
+- **Debezium CDC → Kafka** decouples ingestion from analytics; the scrapers only ever write raw facts.
+- **Postgres `LISTEN/NOTIFY` triggers** drive a background pusher that broadcasts only changed rows to the browser over Socket.IO.
+- **FAISS-on-disk RAG** (news + projects), fed from the live serving DB, powers the AI agents; vectors persist across restarts.
+
+---
+
+## Analytics (all live in Pathway, from real data only)
+
+**Composite risk** (multiplicative — factors must align):
+```
+risk = (1 − S_norm) · (1 + α·V) · (1 + β·P⁻) / 3
+S_norm = (sentiment+1)/2 · V = media velocity · P⁻ = downside price move
+```
+
+**Media velocity** (last-hour rate vs 24h baseline, volume-damped so a 2-article theme can't fake a surge):
+```
+velocity = 1 − 2^(−ratio),  ratio = (24·N₁/N₂₄) · min(1, N₂₄/10)
+```
+
+**Confidence** (volume · source diversity · real directional agreement of article sentiment):
+```
+confidence = 0.4·min(1, N₂₄/20) + 0.3·min(1, sources/5) + 0.3·|mean sentiment sign|
+```
+
+---
+
+## Tech stack
+
+| Layer | Tech |
+|---|---|
+| Stream processing | **Pathway** (sliding windows, temporal as-of joins) |
+| CDC / messaging | **Debezium**, **Kafka**, Zookeeper |
+| Storage | **PostgreSQL** ×2 (raw + serving), Redis |
+| API | **Flask**, **Flask-SocketIO** (eventlet) |
+| AI | **LangGraph** ReAct agents, **Gemini 2.5 Flash**, **Tavily** web search, **FAISS** + sentence-transformers RAG |
+| Frontend | **React 18**, **Vite**, react-router, Socket.IO client |
+| Infra | **Docker Compose** (one command brings up the whole stack) |
+| Data sources | Verra VCS registry, Carbonmark API, Yahoo/Finnhub quotes, Google News RSS |
+
+---
+
+## Quick start
+
+```bash
+# 1. Backend + full streaming stack (Postgres, Kafka, Debezium, Pathway,
+#    scrapers, Flask API) — one command:
+cp backend/.env.example backend/.env      # add GEMINI_API_KEY + TAVILY_API_KEY
+docker compose up -d --build
+
+# 2. Frontend
+npm install
+npm run dev                                # http://localhost:5173
+```
+
+The API comes up on `:5001`, the Pathway pipeline replays any Kafka backlog then runs live, and the scrapers begin populating the raw DB immediately.
+
+### Environment
+
+`backend/.env` needs:
+```
+GEMINI_API_KEY=...      # AI reports + assistant (Google AI Studio, free tier)
+TAVILY_API_KEY=...      # agent web search (free tier)
+```
+
+---
+
+## Scraper cadence (tuned to how fast each source actually moves)
+
+| Source | Interval | Why |
+|---|---|---|
+| Finance (Yahoo, **batched**) | 5s | Fast signal; one crumbed `/v7/quote` call for all tickers |
+| News (Google News RSS, threaded) | 120s | RSS refreshes in minutes; deduped on (source, title) |
+| Verra registry | 1h | Near-static; API is newest-first so new projects are still caught |
+| Carbonmark | daily | VCM spot is illiquid; best-asks barely move day to day |
+
+---
+
+## Project structure
+
+```
+backend/
+  app.py                       Flask + Socket.IO API, background pusher
+  database_client.py           serving-DB reads
+  aibot.py                     LangGraph assistant (web + RAG tools)
+  services/                    company/project multi-agent reports, RAG
+  carbon-intelligence/
+    scrapers/                  Verra, Carbonmark, finance, news scrapers
+    server/pipeline.py         the entire Pathway analytics pipeline
+    db/ · debezium/            raw schema + CDC connector config
+  Dockerfile · docker-entrypoint.sh
+src/
+  pages/                       Dashboard, Index, Projects, Companies, Macro, News + detail pages
+  components/ · DataContext.jsx  live Socket.IO state
+docker-compose.yml             the full stack
+```

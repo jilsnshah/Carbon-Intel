@@ -34,8 +34,8 @@ def _fill_name(row):
     return row
 
 DB_CONFIG = {
-    "host": "localhost",
-    "port": "5432",
+    "host": os.getenv("DB_HOST", "localhost"),
+    "port": os.getenv("DB_PORT", "5432"),
     "dbname": "carbon_serving",
     "user": "carbon",
     "password": "carbonpw"

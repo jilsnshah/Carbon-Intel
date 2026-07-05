@@ -1,17 +1,21 @@
+import os
 import psycopg2
 from psycopg2.extensions import ISOLATION_LEVEL_AUTOCOMMIT
 
+_DB_HOST = os.getenv("DB_HOST", "localhost")
+_DB_PORT = int(os.getenv("DB_PORT", "5432"))
+
 DB_CONFIG_ADMIN = {
-    "host": "localhost",
-    "port": 5432,
+    "host": _DB_HOST,
+    "port": _DB_PORT,
     "user": "carbon",
     "password": "carbonpw",
     "dbname": "postgres"
 }
 
 DB_CONFIG_SERVING = {
-    "host": "localhost",
-    "port": 5432,
+    "host": _DB_HOST,
+    "port": _DB_PORT,
     "user": "carbon",
     "password": "carbonpw",
     "dbname": "carbon_serving"
@@ -122,9 +126,10 @@ def create_schema_and_triggers():
 
         # projects — Verra registry metadata ⨝ Carbonmark live market price.
         # Schema must match Pathway's projects_enriched output columns exactly
-        # (Pathway upserts into this table; it does not create it). Recreated
-        # because the column set changed from the old synthetic schema.
-        cur.execute("DROP TABLE IF EXISTS projects CASCADE;")
+        # (Pathway upserts into this table; it does not create it).
+        # Idempotent: CREATE IF NOT EXISTS so a container restart never wipes the
+        # snapshot Pathway populated (Verra only re-scrapes hourly, so a drop
+        # would leave the projects list empty for a long time).
         cur.execute("""
         CREATE TABLE IF NOT EXISTS projects (
             project_id TEXT PRIMARY KEY,
@@ -147,7 +152,6 @@ def create_schema_and_triggers():
         """)
 
         # carbon_index — live per-category benchmark (the Carbon Credit Index).
-        cur.execute("DROP TABLE IF EXISTS carbon_index CASCADE;")
         cur.execute("""
         CREATE TABLE IF NOT EXISTS carbon_index (
             category TEXT PRIMARY KEY,
