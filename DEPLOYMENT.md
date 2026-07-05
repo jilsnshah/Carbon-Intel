@@ -1,356 +1,109 @@
-# EcoInvest Pathway - Deployment Guide
+# Deployment
 
-## 🚀 Quick Deployment
+Two-piece setup for zero cost:
 
-This guide covers deploying the **frontend** to Vercel and **backend** to a cloud platform.
+- **Frontend** → Vercel (static, always on, free).
+- **Backend** → your own machine via Docker, exposed with a **Cloudflare Tunnel** so
+  the deployed frontend can reach it when you're demoing. Start it only when needed.
+
+```
+recruiter ──▶ your-app.vercel.app ──(HTTPS/WSS)──▶ Cloudflare Tunnel ──▶ localhost:5001 (Docker)
+```
+
+When your laptop + tunnel are off, the site still loads; only the live data calls fail
+(graceful). Turn Docker + the tunnel on when you want a live demo.
 
 ---
 
-## 📦 Frontend Deployment (Vercel)
+## 1. Push to your own new repo
 
-### Step 1: Prepare Repository
+Create an **empty** repo on github.com (no README/.gitignore) under your account, then:
+
 ```bash
-git add .
-git commit -m "Prepare for Vercel deployment"
-git push origin main
+git remote add origin https://github.com/<you>/<repo>.git
+git push -u origin main
 ```
 
-### Step 2: Deploy to Vercel
+History is already re-authored to `jilsnshah@gmail.com`, so every commit counts on your
+contribution graph and links to your profile.
 
-#### Option A: Vercel CLI (Recommended)
+---
+
+## 2. Run the backend locally (Docker)
+
 ```bash
-# Install Vercel CLI
-npm i -g vercel
-
-# Deploy
-vercel
-
-# Follow the prompts:
-# - Set up and deploy: Yes
-# - Which scope: (your account)
-# - Link to existing project: No
-# - Project name: ecoinvest-pathway
-# - Directory: ./
-# - Build settings: Auto-detected (Vite)
-
-# For production
-vercel --prod
+cp backend/.env.example backend/.env    # add GEMINI_API_KEY + TAVILY_API_KEY
+docker compose up -d --build            # brings up the whole stack incl. the Flask API
+curl http://localhost:5001/health       # verify
 ```
 
-#### Option B: Vercel Dashboard
-1. Go to [vercel.com/new](https://vercel.com/new)
-2. Import your GitHub repository: `jilsnshah/final_team58`
-3. Configure project:
-   - **Framework Preset**: Vite
-   - **Build Command**: `npm run build`
-   - **Output Directory**: `dist`
-   - **Install Command**: `npm install`
-
-### Step 3: Configure Environment Variables
-
-In Vercel Dashboard → Settings → Environment Variables, add:
-
-```
-VITE_API_URL=https://your-backend-url.com
-VITE_WS_URL=https://your-backend-url.com
-```
-
-**Important**: Replace `your-backend-url.com` with your actual backend URL after deploying the backend (see below).
-
-### Step 4: Redeploy
-After adding environment variables, trigger a new deployment:
-- Go to Deployments → Latest Deployment → Redeploy
+The API listens on `:5001`.
 
 ---
 
-## 🐳 Backend Deployment Options
+## 3. Expose the backend with a Cloudflare Tunnel
 
-The backend requires:
-- Python 3.10+
-- PostgreSQL database
-- Redis cache
-- Kafka (optional, for real-time features)
-- Persistent WebSocket connections
+Install `cloudflared` (`brew install cloudflared`).
 
-### Option 1: Railway (Recommended) ⭐
-
-**Pros**: Easy Docker support, PostgreSQL/Redis add-ons, WebSocket support
-
-1. **Create Railway Account**: [railway.app](https://railway.app)
-
-2. **Deploy Backend**:
+### Quick tunnel (zero setup, URL changes each run)
 ```bash
-# Install Railway CLI
-npm i -g @railway/cli
-
-# Login
-railway login
-
-# Link project
-railway init
-
-# Deploy
-railway up
+cloudflared tunnel --url http://localhost:5001
 ```
+Prints a `https://<random>.trycloudflare.com` URL. Good for a one-off demo — but the URL
+changes every restart, so you'd re-set the Vercel env each time (Step 4).
 
-3. **Add Services**:
-   - In Railway dashboard, add PostgreSQL
-   - Add Redis
-   - Copy connection URLs
-
-4. **Set Environment Variables**:
-```env
-GOOGLE_API_KEY=your_gemini_key
-TAVILY_API_KEY=your_tavily_key
-DB_HOST=<from Railway PostgreSQL>
-DB_PORT=5432
-DB_NAME=railway
-DB_USER=postgres
-DB_PASSWORD=<from Railway>
-REDIS_HOST=<from Railway Redis>
-REDIS_PORT=6379
-CORS_ORIGINS=https://your-vercel-app.vercel.app
-```
-
-5. **Get Backend URL**: Copy the generated Railway URL (e.g., `https://ecoinvest-backend-production.up.railway.app`)
-
-6. **Update Vercel**: Add this URL to Vercel environment variables as `VITE_API_URL` and `VITE_WS_URL`
-
----
-
-### Option 2: Render
-
-**Pros**: Free tier available, managed PostgreSQL/Redis
-
-1. **Create Render Account**: [render.com](https://render.com)
-
-2. **Create Web Service**:
-   - New → Web Service
-   - Connect repository: `jilsnshah/final_team58`
-   - Root Directory: `backend`
-   - Build Command: `pip install -r requirements.txt`
-   - Start Command: `gunicorn --worker-class eventlet -w 1 --bind 0.0.0.0:$PORT app:app`
-
-3. **Add PostgreSQL**:
-   - Dashboard → New → PostgreSQL
-   - Copy Internal Database URL
-
-4. **Add Redis**:
-   - Dashboard → New → Redis
-   - Copy Internal Redis URL
-
-5. **Environment Variables**:
-```env
-GOOGLE_API_KEY=your_key
-TAVILY_API_KEY=your_key
-DATABASE_URL=<from Render PostgreSQL>
-REDIS_URL=<from Render Redis>
-CORS_ORIGINS=https://your-vercel-app.vercel.app
-```
-
-6. **Update requirements.txt**: Add `gunicorn` and `eventlet`
+### Named tunnel (stable URL — needs a domain on Cloudflare, recommended)
+If you own/buy a cheap domain and add it to Cloudflare (free plan):
 ```bash
-cd backend
-echo "gunicorn==21.2.0" >> requirements.txt
-echo "eventlet==0.33.3" >> requirements.txt
-git add requirements.txt
-git commit -m "Add production server dependencies"
-git push
+cloudflared tunnel login
+cloudflared tunnel create carbon-api
+# route a subdomain to the tunnel:
+cloudflared tunnel route dns carbon-api api.yourdomain.com
+# run it (maps the public host to your local API):
+cloudflared tunnel run --url http://localhost:5001 carbon-api
 ```
+Now `https://api.yourdomain.com` always points at your local backend when it's running.
+Set the Vercel env once and never touch it again.
+
+> No domain and want stable + free? `ngrok` gives one free static domain
+> (`ngrok http --domain=<you>.ngrok-free.app 5001`) — same idea, different provider.
 
 ---
 
-### Option 3: Heroku
+## 4. Deploy the frontend to Vercel
 
-**Pros**: Established platform, add-on marketplace
+1. vercel.com → New Project → import your repo. Framework auto-detects **Vite**
+   (build `npm run build`, output `dist` — already in `vercel.json`).
+2. Add **Environment Variables** (both point at your tunnel URL from Step 3):
 
-1. **Create Heroku Account**: [heroku.com](https://heroku.com)
+   | Name | Value |
+   |------|-------|
+   | `VITE_API_URL` | `https://api.yourdomain.com` (or the trycloudflare URL) |
+   | `VITE_WS_URL`  | `https://api.yourdomain.com` |
 
-2. **Create App**:
-```bash
-# Install Heroku CLI
-npm i -g heroku
+3. Deploy. Your live URL is `https://<project>.vercel.app`.
 
-# Login
-heroku login
-
-# Create app
-heroku create ecoinvest-backend
-
-# Add buildpack
-heroku buildpacks:set heroku/python
-
-# Add PostgreSQL
-heroku addons:create heroku-postgresql:mini
-
-# Add Redis
-heroku addons:create heroku-redis:mini
-```
-
-3. **Create Procfile** in `backend/`:
-```
-web: gunicorn --worker-class eventlet -w 1 --bind 0.0.0.0:$PORT app:app
-```
-
-4. **Set Environment Variables**:
-```bash
-heroku config:set GOOGLE_API_KEY=your_key
-heroku config:set TAVILY_API_KEY=your_key
-heroku config:set CORS_ORIGINS=https://your-vercel-app.vercel.app
-```
-
-5. **Deploy**:
-```bash
-git subtree push --prefix backend heroku main
-```
+Vite inlines these at **build time**, so after changing them (e.g. a new quick-tunnel
+URL) trigger a redeploy (Vercel → Deployments → Redeploy).
 
 ---
 
-### Option 4: DigitalOcean App Platform
+## Demo checklist
 
-**Pros**: Affordable, good Docker support
-
-1. **Create Account**: [digitalocean.com](https://digitalocean.com)
-
-2. **Create App**:
-   - Apps → Create App
-   - Connect GitHub: `jilsnshah/final_team58`
-   - Select `backend` directory
-   - Choose Docker or Python runtime
-
-3. **Add Managed Database**:
-   - Add Database Component → PostgreSQL
-   - Add Database Component → Redis
-
-4. **Configure Environment Variables** (same as above)
-
-5. **Deploy**
+1. `docker compose up -d` (wait ~1–2 min; first boot builds the FAISS index).
+2. `cloudflared tunnel run … carbon-api` (or the quick-tunnel command).
+3. Open your `*.vercel.app` link — live data flows over the tunnel.
 
 ---
 
-## 🔄 Full Deployment Workflow
+## Notes on resource use (4 GB hosts)
 
-### 1. Deploy Backend First
-Choose one of the backend options above and deploy. **Save the backend URL**.
+If you ever move the backend onto a small paid VM (Hetzner CX22 4 GB, DO 4 GB droplet
+via the GitHub Student Pack $200 credit, etc.), trim memory:
 
-### 2. Update Frontend Environment
-Add backend URL to Vercel:
-```
-VITE_API_URL=https://your-backend-url.com
-VITE_WS_URL=https://your-backend-url.com
-```
+- lower the `carbon_pathway` memory limit in `docker-compose.yml` from 5 GB to ~2 GB
+  (the 5 GB was headroom for a large one-time Kafka replay);
+- set `USE_EMBED_FALLBACK=0` on `carbon_pathway` and `scrapers` to drop the ~1 GB torch
+  theme-classifier (dictionary classification still runs).
 
-### 3. Deploy/Redeploy Frontend
-Redeploy on Vercel to pick up new environment variables.
-
-### 4. Update Backend CORS
-Update backend environment variable:
-```
-CORS_ORIGINS=https://your-frontend.vercel.app
-```
-
-### 5. Test Connection
-Visit your Vercel URL and test:
-- Dashboard loads
-- Analytics data appears
-- Chatbot responds
-- News feed updates
-- Company reports generate
-
----
-
-## 🛠️ Troubleshooting
-
-### Frontend Issues
-
-**Problem**: API calls failing
-- **Solution**: Check `VITE_API_URL` in Vercel environment variables
-- Verify backend is running: visit `https://your-backend-url.com/health`
-
-**Problem**: WebSocket not connecting
-- **Solution**: Check `VITE_WS_URL` matches backend URL
-- Ensure backend supports WebSocket (Railway, Render, Heroku all support it)
-
-**Problem**: Build fails
-- **Solution**: Check build logs in Vercel dashboard
-- Verify `package.json` scripts are correct
-- Run `npm run build` locally to test
-
-### Backend Issues
-
-**Problem**: Database connection fails
-- **Solution**: Verify `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD` are correct
-- Check database is running and accessible
-
-**Problem**: Redis connection fails
-- **Solution**: Verify `REDIS_HOST` and `REDIS_PORT`
-- Some platforms use `REDIS_URL` instead
-
-**Problem**: CORS errors
-- **Solution**: Update `CORS_ORIGINS` to include your Vercel domain
-- Example: `https://ecoinvest.vercel.app,https://ecoinvest-git-main.vercel.app`
-
-**Problem**: WebSocket not working
-- **Solution**: Ensure using `eventlet` worker in Gunicorn
-- Check firewall/security group allows WebSocket
-
----
-
-## 📊 Monitoring
-
-### Vercel Analytics
-- Enable in Vercel Dashboard → Analytics
-- Monitor page views, performance, errors
-
-### Backend Monitoring
-- **Railway**: Built-in metrics and logs
-- **Render**: Metrics tab in dashboard
-- **Heroku**: `heroku logs --tail`
-
-### Custom Monitoring
-Consider adding:
-- Sentry for error tracking
-- LogRocket for session replay
-- New Relic for APM
-
----
-
-## 🔐 Security Checklist
-
-- [ ] All API keys in environment variables (never in code)
-- [ ] CORS properly configured for production domain
-- [ ] Database has strong password
-- [ ] Redis password protected (if exposed)
-- [ ] HTTPS enabled on both frontend and backend
-- [ ] Rate limiting enabled on API endpoints
-- [ ] Input validation on all user inputs
-- [ ] SQL injection protection (using ORM)
-
----
-
-## 💰 Cost Estimates
-
-### Free Tier Option
-- **Vercel**: Free (Hobby plan)
-- **Railway**: $5/month credit (then pay-as-you-go ~$10-20/month)
-- **Total**: ~$10-20/month
-
-### Production Option
-- **Vercel Pro**: $20/month
-- **Railway**: ~$25-50/month (depending on usage)
-- **Total**: ~$45-70/month
-
----
-
-## 📞 Support
-
-If you encounter issues:
-1. Check deployment logs
-2. Verify environment variables
-3. Test backend health endpoint
-4. Review CORS configuration
-5. Open GitHub issue with details
-
----
-
-**Ready to deploy?** Start with Railway for backend + Vercel for frontend - it's the easiest path! 🚀
+That keeps steady-state around 3–3.5 GB.
