@@ -207,6 +207,10 @@ services:
       PORT: "5000"
       DB_HOST: "postgres"
       DB_PORT: "5432"
+    volumes:
+      # Persist the FAISS RAG indexes so a container restart doesn't rebuild
+      # them from scratch (the initial embed of ~15k news + 5k projects is slow).
+      - backend_rag:/app/carbon-intelligence/server/output
     deploy:
       resources:
         limits:
@@ -215,3 +219,4 @@ services:
 
 volumes:
   postgres_data:
+  backend_rag:
