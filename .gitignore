@@ -42,3 +42,5 @@ backend/carbon-intelligence/server/output/
 
 backend/.env
 backend/carbon-intelligence/server/.env
+backend/test_env/
+backend/.venv/
